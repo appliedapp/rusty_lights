@@ -90,7 +90,8 @@ brightness = 1.0
 protocol = "ddp"                # e131 | ddp | artnet
 target = "192.168.1.100"        # IP of LED controller, "auto" for WLED mDNS discovery
 fps = 60
-idle_timeout = 0                # Minutes without audio before closing connection (0 = disabled)
+idle_timeout = 1                # Minutes of silence before releasing the channel (0 = disabled)
+silence_threshold = 0.001       # RMS level below which audio counts as silence (~-60 dBFS)
 
 [output.leds]
 count = 240                     # Optional with WLED — auto-detected from /json/info if omitted

@@ -65,12 +65,7 @@ impl DdpSender {
 
     /// Serialize one chunk's RGB data straight into `packet_buffer` after the header
     /// and send. Avoids allocating a temporary `Vec` per packet.
-    fn send_chunk(
-        &mut self,
-        chunk: &[Rgb],
-        offset: u32,
-        is_last: bool,
-    ) -> Result<(), OutputError> {
+    fn send_chunk(&mut self, chunk: &[Rgb], offset: u32, is_last: bool) -> Result<(), OutputError> {
         let data_len = (chunk.len() * 3).min(DDP_MAX_DATA);
 
         // DDP Header

@@ -121,9 +121,15 @@ pub struct OutputConfig {
     pub universe: u16,
     /// Target frames per second
     pub fps: u32,
-    /// Idle timeout in minutes (0 = disabled). Closes the connection when no
-    /// audio is received for this duration and reconnects when audio resumes.
+    /// Idle timeout in minutes (0 = disabled). Releases the output connection
+    /// after the audio stays silent (RMS below `silence_threshold`) for this
+    /// long, freeing the DDP/sACN channel so a WLED controller can revert to
+    /// its normal lighting. Reconnects automatically when audio resumes.
     pub idle_timeout: u64,
+    /// RMS amplitude (linear, 0.0–1.0) below which audio counts as silence for
+    /// the idle timeout. Default ≈ -60 dBFS; raise it if a noisy DAC/loopback
+    /// floor keeps the connection alive during true silence.
+    pub silence_threshold: f32,
     /// LED configuration
     pub leds: LedConfig,
     /// Optional output segments for multi-controller setups
@@ -138,7 +144,8 @@ impl Default for OutputConfig {
             target: "239.255.0.1".to_string(),
             universe: 1,
             fps: 60,
-            idle_timeout: 0,
+            idle_timeout: 1,
+            silence_threshold: 0.001,
             leds: LedConfig::default(),
             segments: Vec::new(),
         }

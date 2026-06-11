@@ -259,6 +259,7 @@ fn run_processing_loop(
     } else {
         None
     };
+    let silence_threshold = config.output.silence_threshold.max(0.0);
     let mut last_audio_time = std::time::Instant::now();
     let mut idle = false;
 
@@ -299,61 +300,82 @@ fn run_processing_loop(
         let samples_read = ring_buffer.pop_slice(&mut audio_buffer);
 
         if samples_read >= fft_size {
-            last_audio_time = std::time::Instant::now();
+            // Gate on signal energy, not mere sample presence: a DAC or ALSA
+            // loopback streams continuously even during silence, so keying the
+            // idle timer off "samples arrived" would hold the channel forever.
+            let active = rms(&audio_buffer[..fft_size]) >= silence_threshold;
 
-            // Reconnect output if we were idle
-            if idle {
-                log::info!("Audio resumed, reconnecting output");
-                match create_output(
-                    &config.output.protocol,
-                    &config.output.target,
-                    config.output.universe,
-                ) {
-                    Ok(new_output) => {
-                        output = Some(new_output);
-                        idle = false;
+            if active {
+                last_audio_time = std::time::Instant::now();
+
+                // Reconnect output if we were idle
+                if idle {
+                    log::info!("Audio resumed, reconnecting output");
+                    match create_output(
+                        &config.output.protocol,
+                        &config.output.target,
+                        config.output.universe,
+                    ) {
+                        Ok(new_output) => {
+                            output = Some(new_output);
+                            idle = false;
+                            // Clear stale AGC/smoothing/effect state so the first
+                            // frames ramp up from zero instead of popping from the
+                            // levels frozen when we went idle.
+                            dsp.reset();
+                            effect.reset();
+                        }
+                        Err(e) => log::warn!("Failed to reconnect output: {}", e),
                     }
-                    Err(e) => log::warn!("Failed to reconnect output: {}", e),
                 }
             }
 
-            // Process through DSP pipeline
-            let dsp_result = dsp.process(&audio_buffer);
+            // While connected, keep processing — silent input renders to (near)
+            // black and lets effects fade out naturally until the idle timeout.
+            if !idle {
+                // Process through DSP pipeline
+                let dsp_result = dsp.process(&audio_buffer);
 
-            // Render effect
-            effect.render(dsp_result.mel_bands, dsp_result.beat, &mut led_buffer);
+                // Render effect
+                effect.render(dsp_result.mel_bands, dsp_result.beat, &mut led_buffer);
 
-            // Send frame to web UI (~30fps: every other frame)
-            if let Some(ref tx) = frame_tx
-                && frame_count.is_multiple_of(2)
-            {
-                let _ = tx.send((
-                    led_buffer.clone(),
-                    dsp_result.mel_bands.to_vec(),
-                    dsp_result.beat,
-                ));
+                // Send frame to web UI (~30fps: every other frame)
+                if let Some(ref tx) = frame_tx
+                    && frame_count.is_multiple_of(2)
+                {
+                    let _ = tx.send((
+                        led_buffer.clone(),
+                        dsp_result.mel_bands.to_vec(),
+                        dsp_result.beat,
+                    ));
+                }
+
+                // Apply RGB channel reordering directly on the Rgb slice
+                reorder_leds(&mut led_buffer, rgb_order);
+
+                // Send to output
+                if let Some(ref mut out) = output
+                    && let Err(e) = out.send(&led_buffer)
+                {
+                    log::warn!("Output send failed: {}", e);
+                }
+
+                frame_count += 1;
             }
+        }
 
-            // Apply RGB channel reordering directly on the Rgb slice
-            reorder_leds(&mut led_buffer, rgb_order);
-
-            // Send to output
-            if let Some(ref mut out) = output
-                && let Err(e) = out.send(&led_buffer)
-            {
-                log::warn!("Output send failed: {}", e);
-            }
-
-            frame_count += 1;
-        } else if let Some(timeout) = idle_timeout
+        // Release the output after sustained silence so a WLED controller can
+        // revert to its normal lighting (it times out realtime mode on its own
+        // once packets stop arriving).
+        if let Some(timeout) = idle_timeout
             && !idle
             && last_audio_time.elapsed() >= timeout
         {
             log::info!(
-                "No audio for {} min, closing output connection",
+                "No audio for {} min, releasing output connection",
                 config.output.idle_timeout
             );
-            // Send black frame before disconnecting
+            // Send a final black frame before disconnecting.
             if let Some(ref mut out) = output {
                 led_buffer.fill(Rgb::black());
                 let _ = out.send(&led_buffer);
@@ -379,4 +401,41 @@ fn run_processing_loop(
     );
 
     Ok(())
+}
+
+/// Root-mean-square amplitude of a sample buffer, used to distinguish real
+/// audio from a silent-but-still-streaming input.
+fn rms(samples: &[f32]) -> f32 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    let sum_sq: f32 = samples.iter().map(|s| s * s).sum();
+    (sum_sq / samples.len() as f32).sqrt()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rms;
+
+    #[test]
+    fn rms_of_silence_is_zero() {
+        assert_eq!(rms(&[0.0; 512]), 0.0);
+        assert_eq!(rms(&[]), 0.0);
+    }
+
+    #[test]
+    fn rms_of_full_scale_dc_is_one() {
+        assert!((rms(&[1.0; 256]) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn quiet_signal_exceeds_default_threshold() {
+        // A -40 dBFS sine (amplitude 0.01) sits well above the 0.001 default,
+        // while a near-silent -80 dBFS floor stays below it.
+        let quiet: Vec<f32> = (0..512).map(|i| 0.01 * (i as f32 * 0.3).sin()).collect();
+        assert!(rms(&quiet) >= 0.001);
+
+        let floor: Vec<f32> = (0..512).map(|i| 0.0001 * (i as f32 * 0.3).sin()).collect();
+        assert!(rms(&floor) < 0.001);
+    }
 }
