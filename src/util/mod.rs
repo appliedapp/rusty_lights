@@ -5,42 +5,85 @@
 #[cfg(feature = "simd")]
 pub mod simd;
 
-/// Convert RGB byte order
-pub fn reorder_rgb(data: &mut [u8], order: &str) {
-    match order.to_uppercase().as_str() {
-        "RGB" => {} // No change needed
-        "GRB" => {
-            for chunk in data.chunks_exact_mut(3) {
-                chunk.swap(0, 1);
+use crate::effects::Rgb;
+
+/// LED RGB byte order
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RgbOrder {
+    #[default]
+    Rgb,
+    Grb,
+    Bgr,
+    Rbg,
+    Brg,
+    Gbr,
+}
+
+impl RgbOrder {
+    /// Parse from a string like "GRB" (case-insensitive). Unknown values fall back to RGB.
+    pub fn parse(s: &str) -> Self {
+        // ASCII-only: avoid heap allocation from to_uppercase()
+        let mut buf = [0u8; 3];
+        let bytes = s.as_bytes();
+        if bytes.len() != 3 {
+            return Self::Rgb;
+        }
+        for (i, b) in bytes.iter().enumerate() {
+            buf[i] = b.to_ascii_uppercase();
+        }
+        match &buf {
+            b"RGB" => Self::Rgb,
+            b"GRB" => Self::Grb,
+            b"BGR" => Self::Bgr,
+            b"RBG" => Self::Rbg,
+            b"BRG" => Self::Brg,
+            b"GBR" => Self::Gbr,
+            _ => Self::Rgb,
+        }
+    }
+}
+
+/// Reorder RGB channels in place on a slice of `Rgb` values.
+///
+/// Avoids the round trip through a flat `[u8]` DMX buffer that the old
+/// byte-level `reorder_rgb` required.
+#[inline]
+pub fn reorder_leds(leds: &mut [Rgb], order: RgbOrder) {
+    match order {
+        RgbOrder::Rgb => {}
+        RgbOrder::Grb => {
+            for led in leds {
+                std::mem::swap(&mut led.r, &mut led.g);
             }
         }
-        "BGR" => {
-            for chunk in data.chunks_exact_mut(3) {
-                chunk.swap(0, 2);
+        RgbOrder::Bgr => {
+            for led in leds {
+                std::mem::swap(&mut led.r, &mut led.b);
             }
         }
-        "RBG" => {
-            for chunk in data.chunks_exact_mut(3) {
-                chunk.swap(1, 2);
+        RgbOrder::Rbg => {
+            for led in leds {
+                std::mem::swap(&mut led.g, &mut led.b);
             }
         }
-        "BRG" => {
-            for chunk in data.chunks_exact_mut(3) {
-                let tmp = chunk[0];
-                chunk[0] = chunk[2];
-                chunk[2] = chunk[1];
-                chunk[1] = tmp;
+        RgbOrder::Brg => {
+            // wire bytes [B, R, G] — fields become (r=b, g=r, b=g)
+            for led in leds {
+                let (r, g, b) = (led.r, led.g, led.b);
+                led.r = b;
+                led.g = r;
+                led.b = g;
             }
         }
-        "GBR" => {
-            for chunk in data.chunks_exact_mut(3) {
-                let tmp = chunk[0];
-                chunk[0] = chunk[1];
-                chunk[1] = chunk[2];
-                chunk[2] = tmp;
+        RgbOrder::Gbr => {
+            // wire bytes [G, B, R] — fields become (r=g, g=b, b=r)
+            for led in leds {
+                let (r, g, b) = (led.r, led.g, led.b);
+                led.r = g;
+                led.g = b;
+                led.b = r;
             }
         }
-        _ => {} // Unknown order, leave unchanged
     }
 }
 
@@ -73,16 +116,54 @@ mod tests {
 
     #[test]
     fn test_reorder_grb() {
-        let mut data = [1, 2, 3, 4, 5, 6];
-        reorder_rgb(&mut data, "GRB");
-        assert_eq!(data, [2, 1, 3, 5, 4, 6]);
+        let mut leds = [Rgb::new(1, 2, 3), Rgb::new(4, 5, 6)];
+        reorder_leds(&mut leds, RgbOrder::Grb);
+        assert_eq!(leds, [Rgb::new(2, 1, 3), Rgb::new(5, 4, 6)]);
     }
 
     #[test]
     fn test_reorder_bgr() {
-        let mut data = [1, 2, 3];
-        reorder_rgb(&mut data, "BGR");
-        assert_eq!(data, [3, 2, 1]);
+        let mut leds = [Rgb::new(1, 2, 3)];
+        reorder_leds(&mut leds, RgbOrder::Bgr);
+        assert_eq!(leds, [Rgb::new(3, 2, 1)]);
+    }
+
+    #[test]
+    fn test_reorder_rbg() {
+        let mut leds = [Rgb::new(1, 2, 3)];
+        reorder_leds(&mut leds, RgbOrder::Rbg);
+        assert_eq!(leds, [Rgb::new(1, 3, 2)]);
+    }
+
+    #[test]
+    fn test_reorder_brg() {
+        let mut leds = [Rgb::new(1, 2, 3)];
+        reorder_leds(&mut leds, RgbOrder::Brg);
+        assert_eq!(leds, [Rgb::new(3, 1, 2)]);
+    }
+
+    #[test]
+    fn test_reorder_gbr() {
+        let mut leds = [Rgb::new(1, 2, 3)];
+        reorder_leds(&mut leds, RgbOrder::Gbr);
+        assert_eq!(leds, [Rgb::new(2, 3, 1)]);
+    }
+
+    #[test]
+    fn test_reorder_rgb_noop() {
+        let mut leds = [Rgb::new(1, 2, 3)];
+        reorder_leds(&mut leds, RgbOrder::Rgb);
+        assert_eq!(leds, [Rgb::new(1, 2, 3)]);
+    }
+
+    #[test]
+    fn test_rgb_order_parse() {
+        assert_eq!(RgbOrder::parse("RGB"), RgbOrder::Rgb);
+        assert_eq!(RgbOrder::parse("grb"), RgbOrder::Grb);
+        assert_eq!(RgbOrder::parse("BgR"), RgbOrder::Bgr);
+        assert_eq!(RgbOrder::parse("xyz"), RgbOrder::Rgb);
+        assert_eq!(RgbOrder::parse(""), RgbOrder::Rgb);
+        assert_eq!(RgbOrder::parse("RGBW"), RgbOrder::Rgb);
     }
 
     #[test]

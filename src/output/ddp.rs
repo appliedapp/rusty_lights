@@ -63,9 +63,15 @@ impl DdpSender {
         })
     }
 
-    /// Send a single DDP packet
-    fn send_packet(&mut self, data: &[u8], offset: u32, is_last: bool) -> Result<(), OutputError> {
-        let data_len = data.len().min(DDP_MAX_DATA);
+    /// Serialize one chunk's RGB data straight into `packet_buffer` after the header
+    /// and send. Avoids allocating a temporary `Vec` per packet.
+    fn send_chunk(
+        &mut self,
+        chunk: &[Rgb],
+        offset: u32,
+        is_last: bool,
+    ) -> Result<(), OutputError> {
+        let data_len = (chunk.len() * 3).min(DDP_MAX_DATA);
 
         // DDP Header
         let mut flags = flags::VER1;
@@ -77,16 +83,17 @@ impl DdpSender {
         self.packet_buffer[1] = self.sequence;
         self.packet_buffer[2] = datatype::RGB;
         self.packet_buffer[3] = 0x00; // Device ID (broadcast)
-
-        // Data offset (32-bit big-endian)
         self.packet_buffer[4..8].copy_from_slice(&offset.to_be_bytes());
-
-        // Data length (16-bit big-endian)
         self.packet_buffer[8..10].copy_from_slice(&(data_len as u16).to_be_bytes());
 
-        // Copy data
-        self.packet_buffer[DDP_HEADER_SIZE..DDP_HEADER_SIZE + data_len]
-            .copy_from_slice(&data[..data_len]);
+        // Write RGB bytes for this chunk directly into the packet buffer
+        let body = &mut self.packet_buffer[DDP_HEADER_SIZE..DDP_HEADER_SIZE + data_len];
+        for (i, led) in chunk.iter().enumerate() {
+            let off = i * 3;
+            body[off] = led.r;
+            body[off + 1] = led.g;
+            body[off + 2] = led.b;
+        }
 
         self.socket.send_to(
             &self.packet_buffer[..DDP_HEADER_SIZE + data_len],
@@ -101,16 +108,12 @@ impl LedOutput for DdpSender {
     fn send(&mut self, leds: &[Rgb]) -> Result<(), OutputError> {
         // Fragment if necessary
         let max_leds_per_packet = DDP_MAX_DATA / 3;
-        let num_packets = leds.len().div_ceil(max_leds_per_packet);
+        let num_packets = leds.len().div_ceil(max_leds_per_packet).max(1);
 
         for (packet_idx, chunk) in leds.chunks(max_leds_per_packet).enumerate() {
             let offset = (packet_idx * max_leds_per_packet * 3) as u32;
             let is_last = packet_idx == num_packets - 1;
-
-            // Build RGB data for this chunk
-            let chunk_data: Vec<u8> = chunk.iter().flat_map(|led| [led.r, led.g, led.b]).collect();
-
-            self.send_packet(&chunk_data, offset, is_last)?;
+            self.send_chunk(chunk, offset, is_last)?;
         }
 
         self.sequence = self.sequence.wrapping_add(1);

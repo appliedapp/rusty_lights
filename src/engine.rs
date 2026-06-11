@@ -9,7 +9,7 @@ use crate::config::Config;
 use crate::dsp::{DspConfig, DspPipeline};
 use crate::effects::{EffectRegistry, Rgb};
 use crate::output::{RateLimiter, create_output};
-use crate::util::reorder_rgb;
+use crate::util::{RgbOrder, reorder_leds};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -245,11 +245,10 @@ fn run_processing_loop(
     // Allocate buffers
     let fft_size = config.dsp.fft_size;
     let num_leds = config.output.leds.led_count();
-    let rgb_order = config.output.leds.order().to_string();
+    let rgb_order = RgbOrder::parse(config.output.leds.order());
 
     let mut audio_buffer = vec![0.0f32; fft_size];
     let mut led_buffer = vec![Rgb::black(); num_leds];
-    let mut dmx_buffer = vec![0u8; num_leds * 3];
 
     let mut frame_count: u64 = 0;
     let mut output: Option<Box<dyn crate::output::LedOutput>> = Some(output);
@@ -335,24 +334,8 @@ fn run_processing_loop(
                 ));
             }
 
-            // Convert to DMX data
-            for (i, led) in led_buffer.iter().enumerate() {
-                let offset = i * 3;
-                dmx_buffer[offset] = led.r;
-                dmx_buffer[offset + 1] = led.g;
-                dmx_buffer[offset + 2] = led.b;
-            }
-
-            // Apply RGB reordering
-            reorder_rgb(&mut dmx_buffer, &rgb_order);
-
-            // Convert back to Rgb for output
-            for (i, led) in led_buffer.iter_mut().enumerate() {
-                let offset = i * 3;
-                led.r = dmx_buffer[offset];
-                led.g = dmx_buffer[offset + 1];
-                led.b = dmx_buffer[offset + 2];
-            }
+            // Apply RGB channel reordering directly on the Rgb slice
+            reorder_leds(&mut led_buffer, rgb_order);
 
             // Send to output
             if let Some(ref mut out) = output
