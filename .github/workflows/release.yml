@@ -23,7 +23,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev
 
       - name: Build release binary
-        run: cargo build --release --no-default-features --features alsa
+        run: cargo build --release --no-default-features --features alsa,http
 
       - name: Build .deb package
         run: |
@@ -68,7 +68,7 @@ jobs:
           cargo install cargo-deb --locked
 
       - name: Build release binary
-        run: cross build --release --target ${{ matrix.target }} --no-default-features --features alsa
+        run: cross build --release --target ${{ matrix.target }} --no-default-features --features alsa,http
 
       - name: Build .deb package
         run: cargo deb --no-build --no-default-features --target ${{ matrix.target }}

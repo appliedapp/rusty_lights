@@ -27,13 +27,16 @@ jobs:
         run: cargo fmt --check
 
       - name: Clippy
-        run: cargo clippy --no-default-features --features alsa -- -D warnings
+        run: cargo clippy --no-default-features --features alsa,http -- -D warnings
 
       - name: Build
-        run: cargo build --no-default-features --features alsa
+        run: cargo build --no-default-features --features alsa,http
+
+      - name: Check without web UI
+        run: cargo check --no-default-features --features alsa
 
       - name: Test
-        run: cargo test --no-default-features --features alsa
+        run: cargo test --no-default-features --features alsa,http
 
   cross-check:
     runs-on: ubuntu-latest
@@ -51,4 +54,4 @@ jobs:
         run: cargo install cross --locked
 
       - name: Build
-        run: cross build --release --target ${{ matrix.target }} --no-default-features --features alsa
+        run: cross build --release --target ${{ matrix.target }} --no-default-features --features alsa,http

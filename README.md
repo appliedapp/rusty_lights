@@ -17,6 +17,7 @@ Designed to run on a Raspberry Pi with sub-5% CPU usage.
 - **Output protocols**: E1.31/sACN, DDP (WLED), Art-Net
 - **Multi-universe**: auto-splits large LED arrays across universes
 - **Multi-device**: drives several LED controllers at once, each with its own layout and effect
+- **Web UI** (optional): live preview of all devices, with effect and brightness for each of them
 
 ## Quick Start
 
@@ -26,8 +27,8 @@ Designed to run on a Raspberry Pi with sub-5% CPU usage.
 # Desktop (PipeWire, default)
 cargo build --release
 
-# For systems with ALSA only (e.g. moOde, Raspberry Pi)
-cargo build --release --no-default-features --features alsa
+# For systems with ALSA only (e.g. moOde, Raspberry Pi), including the web UI
+cargo build --release --no-default-features --features alsa,http
 
 # FIFO-only (no audio library dependencies)
 cargo build --release --no-default-features
@@ -139,6 +140,20 @@ leds = { layout = "matrix", width = 32, height = 8, serpentine = false, rgb_orde
 - With E1.31 multicast, give each device its own `universe` range.
 - The web UI shows all devices, with effect and brightness for each of them.
 
+### Web UI
+
+The release binaries include a web UI, which is disabled by default. Enable it in the configuration and open `http://<address>:8080` in a browser:
+
+```toml
+[http]
+enabled = true
+port = 8080
+```
+
+- Changes made in the web UI apply until the next restart and are not written to the configuration.
+- There is no login. Anyone who can reach the port can change the effects, so only enable it in a trusted network.
+- When building from source, the web UI requires `--features http`.
+
 ## Cross-Compilation for Raspberry Pi
 
 Cross-compilation uses [cross](https://github.com/cross-rs/cross) which handles all toolchains and libraries via containers. Works with Docker or Podman.
@@ -155,21 +170,21 @@ export CROSS_CONTAINER_ENGINE=podman
 ### Raspberry Pi 4 / Pi 3B+ (64-bit, aarch64)
 
 ```bash
-cross build --release --target aarch64-unknown-linux-gnu --no-default-features --features alsa
+cross build --release --target aarch64-unknown-linux-gnu --no-default-features --features alsa,http
 scp target/aarch64-unknown-linux-gnu/release/rusty_lights pi@<pi-ip>:~/
 ```
 
 ### Raspberry Pi 3 / Pi 2 / Pi Zero 2 W (32-bit, armv7)
 
 ```bash
-cross build --release --target armv7-unknown-linux-gnueabihf --no-default-features --features alsa
+cross build --release --target armv7-unknown-linux-gnueabihf --no-default-features --features alsa,http
 scp target/armv7-unknown-linux-gnueabihf/release/rusty_lights pi@<pi-ip>:~/
 ```
 
 ### Raspberry Pi Zero / Zero W (armv6)
 
 ```bash
-cross build --release --target arm-unknown-linux-gnueabihf --no-default-features --features alsa
+cross build --release --target arm-unknown-linux-gnueabihf --no-default-features --features alsa,http
 scp target/arm-unknown-linux-gnueabihf/release/rusty_lights pi@<pi-ip>:~/
 ```
 

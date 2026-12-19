@@ -37,7 +37,7 @@ count = 300
 rgb_order = "GRB"           # RGB | GRB | BGR (depends on LED strip)
 
 [http]
-enabled = false               # Enable browser debug UI (requires --features http)
+enabled = false               # Web UI. It has no login, so only enable it in a trusted network
 port = 8080                    # Web UI port
 
 # Optional: several LED devices at once, each with its own effect. [output] and
