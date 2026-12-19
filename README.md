@@ -75,7 +75,7 @@ cp rusty_lights.example.toml rusty_lights.toml
 
 ```toml
 [audio]
-backend = "fifo"                # pipewire | alsa | fifo
+backend = "fifo"                # auto (default) | pipewire | alsa | fifo
 fifo_path = "/tmp/mpd.fifo"    # for FIFO backend
 sample_rate = 48000
 
@@ -207,7 +207,7 @@ sudo nano /etc/rusty_lights.conf          # adjust to your setup
 sudo systemctl enable --now rusty_lights
 ```
 
-Pre-built `.deb` packages for amd64, arm64, and armhf are available on the [Releases](https://github.com/appliedapp/rusty_lights/releases) page.
+Pre-built `.deb` packages for amd64, arm64, and armhf are available on the [Releases](https://github.com/appliedapp/rusty_lights/releases) page. They support the ALSA and FIFO backends; for PipeWire, build from source.
 
 ### Manual install
 

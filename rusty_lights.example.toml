@@ -2,7 +2,7 @@
 # Copy to /etc/rusty_lights.conf (or ./rusty_lights.toml) and adjust as needed
 
 [audio]
-backend = "pipewire"        # pipewire | alsa | fifo
+backend = "auto"            # auto (PipeWire if included in the build, otherwise ALSA) | pipewire | alsa | fifo
 device = "auto"             # "auto" or specific device name
 sample_rate = 48000
 chunk_size = 512

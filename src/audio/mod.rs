@@ -173,3 +173,16 @@ pub fn available_backends() -> Vec<&'static str> {
         "fifo",
     ]
 }
+
+#[cfg(all(test, feature = "alsa"))]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+
+    #[test]
+    fn default_backend_is_available_without_pipewire() {
+        let audio = Config::default().audio;
+        let ring_buffer = Arc::new(RingBuffer::new(1024));
+        assert!(create_backend(&audio.backend, audio.sample_rate, ring_buffer, None).is_ok());
+    }
+}

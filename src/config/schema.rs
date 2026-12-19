@@ -68,7 +68,8 @@ impl Config {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct AudioConfig {
-    /// Audio backend: "pipewire", "alsa", or "fifo"
+    /// Audio backend: "auto", "pipewire", "alsa", or "fifo". "auto" uses PipeWire
+    /// if it is included in the build, otherwise ALSA.
     pub backend: String,
     /// Device name or "auto" for automatic selection
     pub device: String,
@@ -83,7 +84,7 @@ pub struct AudioConfig {
 impl Default for AudioConfig {
     fn default() -> Self {
         Self {
-            backend: "pipewire".to_string(),
+            backend: "auto".to_string(),
             device: "auto".to_string(),
             sample_rate: 48000,
             chunk_size: 512,
@@ -438,7 +439,10 @@ mod tests {
     #[test]
     fn example_config_is_valid() {
         let example = include_str!("../../rusty_lights.example.toml");
-        assert_eq!(Config::parse(example).unwrap().resolved_outputs().len(), 1);
+        let config = Config::parse(example).unwrap();
+        assert_eq!(config.resolved_outputs().len(), 1);
+        // Not every build includes every backend
+        assert_eq!(config.audio.backend, "auto");
 
         // The commented-out devices at the end must work as well
         let (_, devices) = example.split_once("# [[outputs]]").unwrap();
