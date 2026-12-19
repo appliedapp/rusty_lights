@@ -15,6 +15,7 @@ mod energy;
 mod pulse;
 mod reactive;
 mod scroll;
+mod spectrogram;
 mod spectrum;
 mod traits;
 mod vumeter;
@@ -24,14 +25,16 @@ pub use energy::EnergyEffect;
 pub use pulse::PulseEffect;
 pub use reactive::ReactiveEffect;
 pub use scroll::ScrollEffect;
+pub use spectrogram::SpectrogramEffect;
 pub use spectrum::SpectrumEffect;
-pub use traits::{Effect, Gradient, Rgb};
+pub use traits::{Effect, FrameContext, Gradient, Rgb};
 pub use vumeter::VuMeterEffect;
 
+use crate::layout::Layout;
 use std::collections::HashMap;
 use thiserror::Error;
 
-type EffectFactory = Box<dyn Fn(usize) -> Box<dyn Effect> + Send + Sync>;
+type EffectFactory = Box<dyn Fn(&Layout) -> Box<dyn Effect> + Send + Sync>;
 
 #[derive(Error, Debug)]
 pub enum EffectError {
@@ -53,19 +56,16 @@ impl EffectRegistry {
             factories: HashMap::new(),
         };
 
-        registry.register("energy", |num_leds| Box::new(EnergyEffect::new(num_leds)));
-        registry.register("spectrum", |num_leds| {
-            Box::new(SpectrumEffect::new(num_leds))
+        registry.register("energy", |l| Box::new(EnergyEffect::new(l.led_count())));
+        registry.register("spectrum", |l| Box::new(SpectrumEffect::new(l.led_count())));
+        registry.register("scroll", |l| Box::new(ScrollEffect::new(l.led_count())));
+        registry.register("reactive", |l| Box::new(ReactiveEffect::new(l.led_count())));
+        registry.register("pulse", |l| Box::new(PulseEffect::new(l.led_count())));
+        registry.register("vumeter", |l| Box::new(VuMeterEffect::new(l.led_count())));
+        registry.register("chromafreq", |l| {
+            Box::new(ChromaFreqEffect::new(l.led_count()))
         });
-        registry.register("scroll", |num_leds| Box::new(ScrollEffect::new(num_leds)));
-        registry.register("reactive", |num_leds| {
-            Box::new(ReactiveEffect::new(num_leds))
-        });
-        registry.register("pulse", |num_leds| Box::new(PulseEffect::new(num_leds)));
-        registry.register("vumeter", |num_leds| Box::new(VuMeterEffect::new(num_leds)));
-        registry.register("chromafreq", |num_leds| {
-            Box::new(ChromaFreqEffect::new(num_leds))
-        });
+        registry.register("spectrogram", |l| Box::new(SpectrogramEffect::new(l)));
 
         registry
     }
@@ -73,16 +73,16 @@ impl EffectRegistry {
     /// Register a new effect factory
     pub fn register<F>(&mut self, name: &'static str, factory: F)
     where
-        F: Fn(usize) -> Box<dyn Effect> + Send + Sync + 'static,
+        F: Fn(&Layout) -> Box<dyn Effect> + Send + Sync + 'static,
     {
         self.factories.insert(name, Box::new(factory));
     }
 
-    /// Create an effect by name
-    pub fn create(&self, name: &str, num_leds: usize) -> Result<Box<dyn Effect>, EffectError> {
+    /// Create an effect by name for the given LED layout
+    pub fn create(&self, name: &str, layout: &Layout) -> Result<Box<dyn Effect>, EffectError> {
         self.factories
             .get(name)
-            .map(|factory| factory(num_leds))
+            .map(|factory| factory(layout))
             .ok_or_else(|| EffectError::UnknownEffect(name.to_string()))
     }
 
@@ -101,6 +101,17 @@ impl Default for EffectRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::Layout;
+
+    /// Build a FrameContext for tests with only mel bands and an optional beat.
+    fn ctx(mel: &[f32], beat: Option<f32>) -> FrameContext<'_> {
+        FrameContext {
+            mel_bands: mel,
+            magnitude: &[],
+            beat,
+            dt: 1.0 / 60.0,
+        }
+    }
 
     #[test]
     fn test_registry_list() {
@@ -113,18 +124,20 @@ mod tests {
         assert!(effects.contains(&"reactive"));
         assert!(effects.contains(&"pulse"));
         assert!(effects.contains(&"vumeter"));
-        assert_eq!(effects.len(), 7);
+        assert!(effects.contains(&"spectrogram"));
+        assert_eq!(effects.len(), 8);
     }
 
     #[test]
     fn test_registry_create() {
         let registry = EffectRegistry::new();
 
-        let effect = registry.create("energy", 60);
+        let layout = Layout::Strip { count: 60 };
+        let effect = registry.create("energy", &layout);
         assert!(effect.is_ok());
         assert_eq!(effect.unwrap().name(), "energy");
 
-        let effect = registry.create("nonexistent", 60);
+        let effect = registry.create("nonexistent", &layout);
         assert!(effect.is_err());
     }
 
@@ -134,7 +147,7 @@ mod tests {
         let mel_bands = vec![0.5; 24];
         let mut output = vec![Rgb::black(); 60];
 
-        effect.render(&mel_bands, None, &mut output);
+        effect.render(&ctx(&mel_bands, None), &mut output);
 
         // All LEDs should have some color
         assert!(output.iter().all(|led| led.r > 0 || led.g > 0 || led.b > 0));
@@ -146,7 +159,7 @@ mod tests {
         let mel_bands = vec![0.5; 24];
         let mut output = vec![Rgb::black(); 60];
 
-        effect.render(&mel_bands, None, &mut output);
+        effect.render(&ctx(&mel_bands, None), &mut output);
 
         // Some LEDs should have color
         assert!(output.iter().any(|led| led.r > 0 || led.g > 0 || led.b > 0));
@@ -160,7 +173,7 @@ mod tests {
 
         // Render multiple frames
         for _ in 0..10 {
-            effect.render(&mel_bands, None, &mut output);
+            effect.render(&ctx(&mel_bands, None), &mut output);
         }
 
         // First LED should have color after scrolling
@@ -174,11 +187,11 @@ mod tests {
         let mut output = vec![Rgb::black(); 60];
 
         // Render without beat
-        effect.render(&mel_bands, None, &mut output);
+        effect.render(&ctx(&mel_bands, None), &mut output);
         let without_beat = output[0];
 
         // Render with beat
-        effect.render(&mel_bands, Some(1.0), &mut output);
+        effect.render(&ctx(&mel_bands, Some(1.0)), &mut output);
         let with_beat = output[0];
 
         // Beat should increase brightness
@@ -195,7 +208,7 @@ mod tests {
         let mut output = vec![Rgb::black(); 60];
 
         // Render with beat
-        effect.render(&mel_bands, Some(1.0), &mut output);
+        effect.render(&ctx(&mel_bands, Some(1.0)), &mut output);
 
         // Should have visible output after beat
         assert!(output.iter().any(|led| led.r > 0 || led.g > 0 || led.b > 0));
@@ -207,7 +220,7 @@ mod tests {
         let mel_bands = vec![0.5; 24];
         let mut output = vec![Rgb::black(); 60];
 
-        effect.render(&mel_bands, None, &mut output);
+        effect.render(&ctx(&mel_bands, None), &mut output);
 
         // Should have some lit LEDs
         let lit_count = output

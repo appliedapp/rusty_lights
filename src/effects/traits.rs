@@ -108,6 +108,23 @@ impl Rgb {
     }
 }
 
+/// Per-frame audio analysis passed to effects.
+///
+/// Bundles the DSP outputs an effect may draw from. Effects that only need
+/// coarse band energy read [`mel_bands`](Self::mel_bands); spectral effects
+/// (e.g. the spectrogram) read the full FFT [`magnitude`](Self::magnitude).
+#[derive(Debug, Clone, Copy)]
+pub struct FrameContext<'a> {
+    /// Mel frequency band energies (length = configured mel_bands).
+    pub mel_bands: &'a [f32],
+    /// Raw FFT magnitude spectrum (length = fft_size / 2 + 1).
+    pub magnitude: &'a [f32],
+    /// Beat detection result: `Some(strength)` when a beat was detected.
+    pub beat: Option<f32>,
+    /// Time since the previous frame in seconds.
+    pub dt: f32,
+}
+
 /// LED effect trait
 ///
 /// All effects implement this trait to receive audio data and produce LED colors.
@@ -118,10 +135,9 @@ pub trait Effect: Send {
     /// Render a single frame
     ///
     /// # Arguments
-    /// * `mel_bands` - Mel frequency band energies
-    /// * `beat` - Beat detection result (Some(strength) if beat detected)
+    /// * `ctx` - Per-frame audio analysis (mel bands, FFT magnitude, beat)
     /// * `output` - Output LED buffer to write colors to
-    fn render(&mut self, mel_bands: &[f32], beat: Option<f32>, output: &mut [Rgb]);
+    fn render(&mut self, ctx: &FrameContext, output: &mut [Rgb]);
 
     /// Set a named parameter
     fn set_param(&mut self, name: &str, value: f32) -> Result<(), EffectError>;

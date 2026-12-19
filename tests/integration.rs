@@ -7,7 +7,8 @@
 
 use rusty_lights::config::Config;
 use rusty_lights::dsp::{DspConfig, DspPipeline};
-use rusty_lights::effects::{EffectRegistry, Rgb};
+use rusty_lights::effects::{EffectRegistry, FrameContext, Rgb};
+use rusty_lights::layout::Layout;
 
 /// Test that DSP pipeline processes audio correctly
 #[test]
@@ -67,13 +68,16 @@ fn test_effect_registry_completeness() {
 fn test_all_effects_render() {
     let registry = EffectRegistry::new();
     let num_leds = 60;
+    let layout = Layout::Strip { count: num_leds };
 
     // Test mel bands (simulated audio data)
     let mel_bands: Vec<f32> = (0..16).map(|i| (i as f32 / 16.0) * 0.8).collect();
+    // Simulated FFT magnitude spectrum for spectral effects.
+    let magnitude: Vec<f32> = (0..257).map(|i| (1.0 / (i as f32 + 1.0)) * 0.5).collect();
 
     for effect_name in registry.list() {
         let mut effect = registry
-            .create(&effect_name, num_leds)
+            .create(&effect_name, &layout)
             .expect(&format!("Failed to create effect: {}", effect_name));
 
         let mut leds = vec![Rgb::black(); num_leds];
@@ -81,7 +85,13 @@ fn test_all_effects_render() {
         // Render several frames to test stability
         for frame in 0..10 {
             let beat = if frame % 5 == 0 { Some(1.0) } else { None }; // Simulate beat every 5 frames
-            effect.render(&mel_bands, beat, &mut leds);
+            let ctx = FrameContext {
+                mel_bands: &mel_bands,
+                magnitude: &magnitude,
+                beat,
+                dt: 1.0 / 60.0,
+            };
+            effect.render(&ctx, &mut leds);
 
             // Verify LEDs were written (effect rendered something)
             // LED values are u8 so always valid (0-255)
@@ -95,7 +105,9 @@ fn test_all_effects_render() {
 fn test_effect_parameters() {
     let registry = EffectRegistry::new();
 
-    let mut effect = registry.create("energy", 60).unwrap();
+    let mut effect = registry
+        .create("energy", &Layout::Strip { count: 60 })
+        .unwrap();
 
     // Test setting brightness
     assert!(effect.set_param("brightness", 0.5).is_ok());
@@ -134,7 +146,9 @@ fn test_dsp_to_effect_pipeline() {
 
     // Create effect
     let registry = EffectRegistry::new();
-    let mut effect = registry.create("spectrum", 60).unwrap();
+    let mut effect = registry
+        .create("spectrum", &Layout::Strip { count: 60 })
+        .unwrap();
 
     // Generate test audio with beat-like characteristics
     let samples: Vec<f32> = (0..1024)
@@ -152,7 +166,13 @@ fn test_dsp_to_effect_pipeline() {
     // Process multiple frames
     for _ in 0..30 {
         let result = dsp.process(&samples);
-        effect.render(result.mel_bands, result.beat, &mut leds);
+        let ctx = FrameContext {
+            mel_bands: result.mel_bands,
+            magnitude: result.magnitude,
+            beat: result.beat,
+            dt: 1.0 / 60.0,
+        };
+        effect.render(&ctx, &mut leds);
     }
 
     // Verify LEDs are not all black (effect is producing output)
@@ -177,7 +197,9 @@ fn test_spectrum_separates_low_and_high_tones() {
             beat_sensitivity: 1.5,
         })
         .unwrap();
-        let mut effect = EffectRegistry::new().create("spectrum", NUM_LEDS).unwrap();
+        let mut effect = EffectRegistry::new()
+            .create("spectrum", &Layout::Strip { count: NUM_LEDS })
+            .unwrap();
         let mut leds = vec![Rgb::black(); NUM_LEDS];
 
         let samples: Vec<f32> = (0..512 * 100)
@@ -185,7 +207,13 @@ fn test_spectrum_separates_low_and_high_tones() {
             .collect();
         for frame in samples.chunks_exact(512) {
             let result = dsp.process(frame);
-            effect.render(result.mel_bands, result.beat, &mut leds);
+            let ctx = FrameContext {
+                mel_bands: result.mel_bands,
+                magnitude: result.magnitude,
+                beat: result.beat,
+                dt: 1.0 / 60.0,
+            };
+            effect.render(&ctx, &mut leds);
         }
 
         leds.iter().map(|led| led.r.max(led.g).max(led.b)).collect()

@@ -7,7 +7,7 @@
 use crate::audio::{AudioBackend, RingBuffer, create_backend};
 use crate::config::Config;
 use crate::dsp::{DspConfig, DspPipeline};
-use crate::effects::{EffectRegistry, Rgb};
+use crate::effects::{EffectRegistry, FrameContext, Rgb};
 use crate::output::{RateLimiter, create_output};
 use crate::util::{RgbOrder, reorder_leds};
 
@@ -220,9 +220,12 @@ fn run_processing_loop(
     };
     let mut dsp = DspPipeline::new(&dsp_config)?;
 
+    // Resolve LED layout (strip/matrix/ring) once; effects and buffers derive from it.
+    let layout = config.output.leds.layout();
+
     // Initialize effect
     let registry = EffectRegistry::new();
-    let mut effect = registry.create(&config.effect.name, config.output.leds.led_count())?;
+    let mut effect = registry.create(&config.effect.name, &layout)?;
 
     // Apply effect parameters
     if let Some(brightness) = config.effect.params.brightness {
@@ -237,7 +240,7 @@ fn run_processing_loop(
         &config.output.protocol,
         &config.output.target,
         config.output.universe,
-        config.output.leds.led_count(),
+        layout.led_count(),
     )?;
 
     // Initialize rate limiter
@@ -245,7 +248,7 @@ fn run_processing_loop(
 
     // Allocate buffers
     let fft_size = config.dsp.fft_size;
-    let num_leds = config.output.leds.led_count();
+    let num_leds = layout.led_count();
     let rgb_order = RgbOrder::parse(config.output.leds.order());
 
     let mut audio_buffer = vec![0.0f32; fft_size];
@@ -262,6 +265,7 @@ fn run_processing_loop(
     };
     let silence_threshold = config.output.silence_threshold.max(0.0);
     let mut last_audio_time = std::time::Instant::now();
+    let mut last_frame_time = std::time::Instant::now();
     let mut idle = false;
 
     log::info!(
@@ -277,7 +281,7 @@ fn run_processing_loop(
         if let Some(ref rx) = config_rx {
             while let Ok(msg) = rx.try_recv() {
                 match msg {
-                    ConfigUpdateMsg::SetEffect(name) => match registry.create(&name, num_leds) {
+                    ConfigUpdateMsg::SetEffect(name) => match registry.create(&name, &layout) {
                         Ok(new_effect) => {
                             effect = new_effect;
                             log::info!("Effect changed to: {}", name);
@@ -341,7 +345,15 @@ fn run_processing_loop(
                 let dsp_result = dsp.process(&audio_buffer);
 
                 // Render effect
-                effect.render(dsp_result.mel_bands, dsp_result.beat, &mut led_buffer);
+                let dt = last_frame_time.elapsed().as_secs_f32();
+                last_frame_time = std::time::Instant::now();
+                let ctx = FrameContext {
+                    mel_bands: dsp_result.mel_bands,
+                    magnitude: dsp_result.magnitude,
+                    beat: dsp_result.beat,
+                    dt,
+                };
+                effect.render(&ctx, &mut led_buffer);
 
                 // Send frame to web UI (~30fps: every other frame)
                 if let Some(ref tx) = frame_tx

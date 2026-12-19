@@ -2,7 +2,7 @@
 // Copyright (c) 2026 appliedappliance GmbH
 //! Scrolling effect
 
-use super::{Effect, EffectError, Gradient, Rgb};
+use super::{Effect, EffectError, FrameContext, Gradient, Rgb};
 
 /// Scroll effect that shifts colors along the strip
 ///
@@ -42,7 +42,8 @@ impl Effect for ScrollEffect {
         "scroll"
     }
 
-    fn render(&mut self, mel_bands: &[f32], beat: Option<f32>, output: &mut [Rgb]) {
+    fn render(&mut self, ctx: &FrameContext, output: &mut [Rgb]) {
+        let (mel_bands, beat) = (ctx.mel_bands, ctx.beat);
         if mel_bands.is_empty() || output.is_empty() {
             return;
         }

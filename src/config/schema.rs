@@ -2,6 +2,7 @@
 // Copyright (c) 2026 appliedappliance GmbH
 //! Configuration schema definitions
 
+use crate::layout::Layout;
 use serde::Deserialize;
 
 /// Main configuration structure
@@ -160,21 +161,66 @@ impl Default for OutputConfig {
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default)]
 pub struct LedConfig {
-    /// Total number of LEDs (auto-detected from WLED when absent)
+    /// Total number of LEDs (auto-detected from WLED when absent).
+    ///
+    /// Ignored for `layout = "matrix"`, where the count is derived from
+    /// `width * height`.
     pub count: Option<usize>,
     /// RGB byte order: "RGB", "GRB", "BGR", etc. (auto-detected from WLED when absent)
     pub rgb_order: Option<String>,
+    /// LED arrangement: "strip" (default), "matrix", or "ring".
+    pub layout: Option<String>,
+    /// Matrix width in LEDs (columns). Required for `layout = "matrix"`.
+    pub width: Option<usize>,
+    /// Matrix height in LEDs (rows). Required for `layout = "matrix"`.
+    pub height: Option<usize>,
+    /// Whether a matrix is wired in serpentine (boustrophedon) order, i.e. odd
+    /// rows run right-to-left. Defaults to true, the most common panel wiring.
+    pub serpentine: Option<bool>,
 }
 
 impl LedConfig {
     /// Resolved LED count, falling back to 300 if not configured.
+    ///
+    /// For a matrix this is `width * height`; otherwise the configured `count`.
     pub fn led_count(&self) -> usize {
-        self.count.unwrap_or(300)
+        self.layout().led_count()
     }
 
     /// Resolved RGB order, falling back to "GRB" if not configured.
     pub fn order(&self) -> &str {
         self.rgb_order.as_deref().unwrap_or("GRB")
+    }
+
+    /// Resolve the physical LED [`Layout`] from the configured fields.
+    ///
+    /// A "matrix" layout without both `width` and `height` is invalid and
+    /// falls back to a strip (a warning is logged) so a misconfiguration never
+    /// panics the engine.
+    pub fn layout(&self) -> Layout {
+        let count = self.count.unwrap_or(300);
+        match self
+            .layout
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("matrix") => match (self.width, self.height) {
+                (Some(width), Some(height)) => Layout::Matrix {
+                    width,
+                    height,
+                    serpentine: self.serpentine.unwrap_or(true),
+                },
+                _ => {
+                    log::warn!(
+                        "layout = \"matrix\" requires both width and height; falling back to strip"
+                    );
+                    Layout::Strip { count }
+                }
+            },
+            Some("ring") => Layout::Ring { count },
+            _ => Layout::Strip { count },
+        }
     }
 }
 

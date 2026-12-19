@@ -2,7 +2,7 @@
 // Copyright (c) 2026 appliedappliance GmbH
 //! Beat-reactive pulsing effect
 
-use super::{Effect, EffectError, Rgb};
+use super::{Effect, EffectError, FrameContext, Rgb};
 
 /// Reactive effect that pulses with the beat
 pub struct ReactiveEffect {
@@ -35,7 +35,8 @@ impl Effect for ReactiveEffect {
         "reactive"
     }
 
-    fn render(&mut self, mel_bands: &[f32], beat: Option<f32>, output: &mut [Rgb]) {
+    fn render(&mut self, ctx: &FrameContext, output: &mut [Rgb]) {
+        let (mel_bands, beat) = (ctx.mel_bands, ctx.beat);
         if output.is_empty() {
             return;
         }

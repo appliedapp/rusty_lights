@@ -5,7 +5,7 @@
 //! Each LED represents a frequency position. The energy level at that frequency
 //! determines the hue (color wheel), and the attack envelope controls brightness.
 
-use super::{Effect, EffectError, Rgb};
+use super::{Effect, EffectError, FrameContext, Rgb};
 
 pub struct ChromaFreqEffect {
     num_leds: usize,
@@ -49,7 +49,8 @@ impl Effect for ChromaFreqEffect {
         "chromafreq"
     }
 
-    fn render(&mut self, mel_bands: &[f32], _beat: Option<f32>, output: &mut [Rgb]) {
+    fn render(&mut self, ctx: &FrameContext, output: &mut [Rgb]) {
+        let mel_bands = ctx.mel_bands;
         if mel_bands.is_empty() || output.is_empty() {
             return;
         }

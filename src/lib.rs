@@ -9,6 +9,7 @@ pub mod config;
 pub mod dsp;
 pub mod effects;
 pub mod engine;
+pub mod layout;
 pub mod output;
 pub mod util;
 

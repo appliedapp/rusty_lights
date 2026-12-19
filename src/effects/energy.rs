@@ -2,7 +2,7 @@
 // Copyright (c) 2026 appliedappliance GmbH
 //! Energy-based effect (bass=red, mid=green, high=blue)
 
-use super::{Effect, EffectError, Rgb};
+use super::{Effect, EffectError, FrameContext, Rgb};
 use crate::dsp::Smoother;
 
 /// Energy effect that maps frequency bands to RGB colors
@@ -30,7 +30,8 @@ impl Effect for EnergyEffect {
         "energy"
     }
 
-    fn render(&mut self, mel_bands: &[f32], _beat: Option<f32>, output: &mut [Rgb]) {
+    fn render(&mut self, ctx: &FrameContext, output: &mut [Rgb]) {
+        let mel_bands = ctx.mel_bands;
         if mel_bands.is_empty() || output.is_empty() {
             return;
         }

@@ -11,7 +11,8 @@ Designed to run on a Raspberry Pi with sub-5% CPU usage.
 
 - **Audio backends**: PipeWire, ALSA, FIFO (for MPD-based players)
 - **DSP pipeline**: FFT, Mel filterbank, attack/release smoothing, AGC, beat detection
-- **7 effects**: energy, spectrum, scroll, reactive, pulse, vumeter, chromafreq
+- **8 effects**: energy, spectrum, scroll, reactive, pulse, vumeter, chromafreq, spectrogram
+- **LED layouts**: linear strip, 2D matrix (serpentine or progressive wiring), and ring
 - **7 gradients**: rainbow, fire, ocean, forest, sunset, party, lava
 - **Output protocols**: E1.31/sACN, DDP (WLED), Art-Net
 - **Multi-universe**: auto-splits large LED arrays across universes
@@ -81,7 +82,7 @@ smoothing = 0.6                 # 0.0-1.0 (release time, higher = slower fade)
 beat_sensitivity = 1.5          # 1.0-3.0 (higher = fewer beats detected)
 
 [effect]
-name = "chromafreq"             # energy | spectrum | scroll | reactive | pulse | vumeter | chromafreq
+name = "chromafreq"             # energy | spectrum | scroll | reactive | pulse | vumeter | chromafreq | spectrogram
 
 [effect.params]
 brightness = 1.0
@@ -96,6 +97,14 @@ silence_threshold = 0.001       # RMS level below which audio counts as silence 
 [output.leds]
 count = 240                     # Optional with WLED — auto-detected from /json/info if omitted
 rgb_order = "GRB"               # Optional with WLED — auto-detected from /json/cfg if omitted
+layout = "strip"                # strip (default) | matrix | ring
+# For layout = "matrix" the LED count is derived from width * height (count is ignored):
+# layout = "matrix"
+# width = 16                    # columns
+# height = 16                   # rows
+# serpentine = true             # odd rows wired right-to-left (default); false = progressive
+#                               # WLED with its own 2D setup maps the wiring itself: use false
+# For a ring, set layout = "ring" so ring-aware effects can use its continuous topology.
 
 [http]
 enabled = false                 # Web UI with live visualization and effect controls
@@ -288,6 +297,7 @@ Audio callback → RingBuffer(SPSC, 8192 samples)
 | `pulse` | Beat-synchronized pulsing |
 | `vumeter` | Classic VU meter display |
 | `chromafreq` | Spectrum across LEDs, energy mapped to hue, attack controls brightness |
+| `spectrogram` | Scrolling time-frequency waterfall using the full FFT; 2D on a `matrix` layout, degrades to a single-row scroll on a strip. Takes 3 s to scroll across at `speed = 1.0` |
 
 ## DSP Tuning
 
@@ -300,13 +310,13 @@ Audio callback → RingBuffer(SPSC, 8192 samples)
 
 ## Roadmap
 
-- **LED layouts** — Support for matrix, ring, and custom LED arrangements with coordinate mapping (serpentine wiring, 2D/polar coordinates). Enables layout-aware effects like matrix equalizers and radial pulses.
-- **Ring topology** — Explicit `layout = "ring"` config so effects can use the ring's continuous topology (radial beats, mirrored from a "top" position). WLED treats rings as linear strips by default, so we need our own config.
+- **LED layouts** — ~~Support for matrix and ring arrangements with coordinate mapping (serpentine wiring)~~ via `layout = "matrix" | "ring"`. Remaining: custom/polar coordinate mappings.
+- **Ring topology** — ~~Explicit `layout = "ring"` config~~. Remaining: ring-aware effects that exploit the continuous topology (radial beats, mirrored from a "top" position).
 - **WLED auto-discovery** — ~~Find WLED controller via mDNS~~, ~~auto-configure LED count~~ and ~~RGB order~~ from the WLED JSON API. ~~Zero-config setup with `target = "auto"`~~. Remaining: layout (strip/matrix) detection, multi-device discovery.
-- **Spectrogram effect** — Scrolling frequency-time display across the LED strip using full 257-bin FFT resolution.
+- **Spectrogram effect** — ~~Scrolling frequency-time display using full FFT resolution~~ (`spectrogram`). Remaining: logarithmic intensity, so that quiet treble stays visible next to loud bass.
 - **Multi-band onset effect** — Independent beat detection per frequency region (kick, snare, hi-hat) using per-band spectral flux. Qualitative leap beyond single global beat triggers.
 - **Performance optimizations** — ~~Bulk-copy ring buffer~~, ~~eliminate per-frame allocations in DDP sender~~, ~~remove redundant RGB↔DMX conversion in processing loop~~. Remaining: the web UI frame path still clones the LED and mel buffers per transmitted frame (`http` feature only, every second frame).
-- **2D matrix effects** — Compute-intensive effects for LED matrices that go far beyond microcontroller capabilities:
+- **2D matrix effects** — Compute-intensive effects for LED matrices that go far beyond microcontroller capabilities (the `Layout` foundation and per-frame FFT access via `FrameContext` are now in place):
   - *Fluid Simulation* — 2D Navier-Stokes fluid dynamics, beats inject colored vortices, frequency bands control color and viscosity
   - *Shockwave Ripples* — Beat-triggered concentric waves with interference patterns, frequency maps to color
   - *Particle Fireworks* — Beat-spawned particles with gravity, bass creates explosions, hi-hat creates sparks

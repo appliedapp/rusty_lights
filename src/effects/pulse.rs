@@ -2,7 +2,7 @@
 // Copyright (c) 2026 appliedappliance GmbH
 //! Beat-synchronized pulse/strobe effect
 
-use super::{Effect, EffectError, Gradient, Rgb};
+use super::{Effect, EffectError, FrameContext, Gradient, Rgb};
 
 /// Pulse effect that flashes on beat with configurable decay
 ///
@@ -56,7 +56,8 @@ impl Effect for PulseEffect {
         "pulse"
     }
 
-    fn render(&mut self, mel_bands: &[f32], beat: Option<f32>, output: &mut [Rgb]) {
+    fn render(&mut self, ctx: &FrameContext, output: &mut [Rgb]) {
+        let (mel_bands, beat) = (ctx.mel_bands, ctx.beat);
         if output.is_empty() {
             return;
         }

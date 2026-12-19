@@ -2,7 +2,7 @@
 // Copyright (c) 2026 appliedappliance GmbH
 //! Classic VU meter effect
 
-use super::{Effect, EffectError, Rgb};
+use super::{Effect, EffectError, FrameContext, Rgb};
 use crate::dsp::AttackReleaseSmoother;
 
 /// VU Meter effect that displays audio level as a bar graph
@@ -58,7 +58,8 @@ impl Effect for VuMeterEffect {
         "vumeter"
     }
 
-    fn render(&mut self, mel_bands: &[f32], _beat: Option<f32>, output: &mut [Rgb]) {
+    fn render(&mut self, ctx: &FrameContext, output: &mut [Rgb]) {
+        let mel_bands = ctx.mel_bands;
         if output.is_empty() {
             return;
         }

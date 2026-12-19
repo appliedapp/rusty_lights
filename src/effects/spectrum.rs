@@ -2,7 +2,7 @@
 // Copyright (c) 2026 appliedappliance GmbH
 //! Spectrum analyzer effect
 
-use super::{Effect, EffectError, Gradient, Rgb};
+use super::{Effect, EffectError, FrameContext, Gradient, Rgb};
 
 /// Spectrum effect that maps frequency bands across the LED strip
 pub struct SpectrumEffect {
@@ -68,7 +68,8 @@ impl Effect for SpectrumEffect {
         "spectrum"
     }
 
-    fn render(&mut self, mel_bands: &[f32], _beat: Option<f32>, output: &mut [Rgb]) {
+    fn render(&mut self, ctx: &FrameContext, output: &mut [Rgb]) {
+        let mel_bands = ctx.mel_bands;
         if mel_bands.is_empty() || output.is_empty() {
             return;
         }
@@ -120,7 +121,13 @@ mod tests {
         let mut mel_bands = vec![0.0; num_bands];
         mel_bands[band] = 1.0;
         let mut leds = vec![Rgb::black(); effect.num_leds];
-        effect.render(&mel_bands, None, &mut leds);
+        let ctx = FrameContext {
+            mel_bands: &mel_bands,
+            magnitude: &[],
+            beat: None,
+            dt: 1.0 / 60.0,
+        };
+        effect.render(&ctx, &mut leds);
 
         (0..leds.len())
             .filter(|&i| leds[i].r > 0 || leds[i].g > 0 || leds[i].b > 0)
