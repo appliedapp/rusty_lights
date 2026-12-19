@@ -10,13 +10,9 @@
 //! mel bands. On a non-matrix layout (height == 1) it degrades gracefully to a
 //! single-row scroll driven by overall spectral energy.
 
+use super::bands::BandLevels;
 use super::{Effect, EffectError, FrameContext, Gradient, Rgb};
 use crate::layout::Layout;
-
-/// Magnitudes below this (after the gain) are treated as silence and kept dark,
-/// preventing per-column normalization from amplifying noise during quiet
-/// passages. Tuned for the FFT's `1/fft_size` magnitude scaling.
-const NOISE_FLOOR: f32 = 0.004;
 
 /// Seconds a column takes to scroll across the full width at speed 1.0.
 const SCROLL_SECONDS: f32 = 3.0;
@@ -31,14 +27,12 @@ pub struct SpectrogramEffect {
     grid: Box<[f32]>,
     /// Color map applied to intensity.
     gradient: Gradient,
-    /// Intensities of the current frame, one per row.
-    column: Box<[f32]>,
+    /// Intensities of the current frame, one band per row.
+    bands: BandLevels,
     /// Speed multiplier, see [`SCROLL_SECONDS`].
     speed: f32,
     /// Fraction of a column scrolled since the last full step.
     scroll_pos: f32,
-    /// Input gain applied before normalization.
-    gain: f32,
     /// Brightness multiplier.
     brightness: f32,
 }
@@ -54,10 +48,9 @@ impl SpectrogramEffect {
             height,
             grid: vec![0.0; width * height].into_boxed_slice(),
             gradient: Self::default_gradient(),
-            column: vec![0.0; height].into_boxed_slice(),
+            bands: BandLevels::new(height),
             speed: 1.0,
             scroll_pos: 0.0,
-            gain: 4.0,
             brightness: 1.0,
         }
     }
@@ -87,52 +80,6 @@ impl SpectrogramEffect {
             other => Gradient::by_name(other),
         };
     }
-
-    /// Compute the newest column of per-row intensities from the FFT magnitude,
-    /// log-binning the spectrum into `height` rows (low freq at the bottom) and
-    /// self-normalizing so the loudest row in the column reaches full scale.
-    fn compute_column(&self, magnitude: &[f32], out: &mut [f32]) {
-        let n = magnitude.len();
-        if n < 2 {
-            out.fill(0.0);
-            return;
-        }
-        let max_bin = (n - 1) as f32;
-        let height = self.height;
-
-        // Log-spaced bin edges; bin index for fraction f in [0,1] is max_bin^f.
-        let bin_at = |f: f32| -> usize { (max_bin.powf(f).round() as usize).clamp(1, n - 1) };
-
-        let mut col_max = 0.0f32;
-        for (y, slot) in out.iter_mut().enumerate().take(height) {
-            // y = 0 is the top of the display = highest frequency.
-            let row_from_bottom = height - 1 - y;
-            let f0 = row_from_bottom as f32 / height as f32;
-            let f1 = (row_from_bottom + 1) as f32 / height as f32;
-            let lo = bin_at(f0);
-            let hi = bin_at(f1).max(lo + 1).min(n);
-
-            // Peak magnitude in this frequency slice.
-            let mut peak = 0.0f32;
-            for &m in &magnitude[lo..hi] {
-                if m > peak {
-                    peak = m;
-                }
-            }
-            let v = peak * self.gain;
-            *slot = v;
-            if v > col_max {
-                col_max = v;
-            }
-        }
-
-        // Self-normalize against the column peak, but keep genuinely quiet
-        // columns dark by flooring the divisor.
-        let denom = col_max.max(NOISE_FLOOR);
-        for v in out.iter_mut() {
-            *v = (*v / denom).clamp(0.0, 1.0);
-        }
-    }
 }
 
 impl Effect for SpectrogramEffect {
@@ -147,9 +94,7 @@ impl Effect for SpectrogramEffect {
 
         let (width, height) = (self.width, self.height);
 
-        // Build the newest column from the magnitude spectrum.
-        let mut column = std::mem::take(&mut self.column);
-        self.compute_column(ctx.magnitude, &mut column);
+        let levels = self.bands.update(ctx.magnitude, ctx.dt);
 
         // Scroll left at a speed that does not depend on the frame rate. Until
         // the next full step the right edge keeps the peak of all frames, so
@@ -157,7 +102,8 @@ impl Effect for SpectrogramEffect {
         self.scroll_pos += width as f32 / SCROLL_SECONDS * self.speed * ctx.dt;
         let steps = (self.scroll_pos as usize).min(width);
         self.scroll_pos = self.scroll_pos.fract();
-        for (row, &value) in self.grid.chunks_exact_mut(width).zip(column.iter()) {
+        // The top row shows the highest band
+        for (row, &value) in self.grid.chunks_exact_mut(width).zip(levels.iter().rev()) {
             if steps > 0 {
                 row.copy_within(steps.., 0);
                 row[width - steps..].fill(value);
@@ -165,7 +111,6 @@ impl Effect for SpectrogramEffect {
                 row[width - 1] = row[width - 1].max(value);
             }
         }
-        self.column = column;
 
         // Render the grid to the LED buffer through the layout mapping.
         for y in 0..height {
@@ -193,16 +138,13 @@ impl Effect for SpectrogramEffect {
                 self.speed = value.clamp(0.1, 10.0);
                 Ok(())
             }
-            "gain" => {
-                self.gain = value.max(0.0);
-                Ok(())
-            }
             _ => Err(EffectError::InvalidParameter(name.to_string())),
         }
     }
 
     fn reset(&mut self) {
         self.grid.fill(0.0);
+        self.bands.reset();
         self.scroll_pos = 0.0;
     }
 }

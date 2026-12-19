@@ -9,9 +9,14 @@
 //! - **Reactive**: Beat-reactive pulsing
 //! - **Pulse**: Beat-synchronized strobe
 //! - **VuMeter**: Classic VU meter display
+//! - **ChromaFreq**: Frequency bands as hue and brightness
+//! - **Spectrogram**: Frequencies over time, for matrices
+//! - **Equalizer**: Bars with falling peaks, for matrices
 
+mod bands;
 mod chromafreq;
 mod energy;
+mod equalizer;
 mod pulse;
 mod reactive;
 mod scroll;
@@ -22,6 +27,7 @@ mod vumeter;
 
 pub use chromafreq::ChromaFreqEffect;
 pub use energy::EnergyEffect;
+pub use equalizer::EqualizerEffect;
 pub use pulse::PulseEffect;
 pub use reactive::ReactiveEffect;
 pub use scroll::ScrollEffect;
@@ -66,6 +72,7 @@ impl EffectRegistry {
             Box::new(ChromaFreqEffect::new(l.led_count()))
         });
         registry.register("spectrogram", |l| Box::new(SpectrogramEffect::new(l)));
+        registry.register("equalizer", |l| Box::new(EqualizerEffect::new(l)));
 
         registry
     }
@@ -125,7 +132,8 @@ mod tests {
         assert!(effects.contains(&"pulse"));
         assert!(effects.contains(&"vumeter"));
         assert!(effects.contains(&"spectrogram"));
-        assert_eq!(effects.len(), 8);
+        assert!(effects.contains(&"equalizer"));
+        assert_eq!(effects.len(), 9);
     }
 
     #[test]
