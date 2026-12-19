@@ -46,7 +46,7 @@ mdns-sd = { version = "0.19", optional = true }
 # Utilities
 thiserror = "2.0"
 uuid = { version = "1.19", features = ["v4"] }
-ctrlc = "3.5"
+ctrlc = { version = "3.5", features = ["termination"] }  # also handle SIGTERM/SIGHUP
 libc = "0.2"
 
 [dev-dependencies]

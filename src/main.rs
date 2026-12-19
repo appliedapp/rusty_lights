@@ -166,7 +166,8 @@ fn run_visualizer(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
     let mut engine = Engine::new(config)?;
     let running = engine.running_flag();
 
-    // Set up Ctrl+C handler
+    // Shut down cleanly on SIGINT (Ctrl+C), SIGTERM (systemctl stop) and SIGHUP,
+    // so that the LEDs are turned off
     let r = running.clone();
     ctrlc::set_handler(move || {
         log::info!("Shutdown signal received...");
