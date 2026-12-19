@@ -305,7 +305,7 @@ Audio callback → RingBuffer(SPSC, 8192 samples)
 - **WLED auto-discovery** — ~~Find WLED controller via mDNS~~, ~~auto-configure LED count~~ and ~~RGB order~~ from the WLED JSON API. ~~Zero-config setup with `target = "auto"`~~. Remaining: layout (strip/matrix) detection, multi-device discovery.
 - **Spectrogram effect** — Scrolling frequency-time display across the LED strip using full 257-bin FFT resolution.
 - **Multi-band onset effect** — Independent beat detection per frequency region (kick, snare, hi-hat) using per-band spectral flux. Qualitative leap beyond single global beat triggers.
-- **Performance optimizations** — ~~Bulk-copy ring buffer~~, eliminate per-frame allocations in DDP sender, remove redundant RGB↔DMX conversion in processing loop
+- **Performance optimizations** — ~~Bulk-copy ring buffer~~, ~~eliminate per-frame allocations in DDP sender~~, ~~remove redundant RGB↔DMX conversion in processing loop~~. Remaining: the web UI frame path still clones the LED and mel buffers per transmitted frame (`http` feature only, every second frame).
 - **2D matrix effects** — Compute-intensive effects for LED matrices that go far beyond microcontroller capabilities:
   - *Fluid Simulation* — 2D Navier-Stokes fluid dynamics, beats inject colored vortices, frequency bands control color and viscosity
   - *Shockwave Ripples* — Beat-triggered concentric waves with interference patterns, frequency maps to color

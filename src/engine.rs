@@ -319,11 +319,13 @@ fn run_processing_loop(
                         Ok(new_output) => {
                             output = Some(new_output);
                             idle = false;
-                            // Clear stale AGC/smoothing/effect state so the first
-                            // frames ramp up from zero instead of popping from the
-                            // levels frozen when we went idle.
-                            dsp.reset();
-                            effect.reset();
+                            // Deliberately do NOT reset the DSP/effect here: the
+                            // AGC freezes its gain during silence (it only adapts
+                            // on peaks > 0.001), so the preserved gain lets the
+                            // strip light up at the correct level immediately on
+                            // resume. Resetting would drop the gain to 1.0 and
+                            // leave low-energy bands dark while the AGC slowly
+                            // re-adapts.
                         }
                         Err(e) => log::warn!("Failed to reconnect output: {}", e),
                     }
