@@ -16,6 +16,7 @@ Designed to run on a Raspberry Pi with sub-5% CPU usage.
 - **7 gradients**: rainbow, fire, ocean, forest, sunset, party, lava
 - **Output protocols**: E1.31/sACN, DDP (WLED), Art-Net
 - **Multi-universe**: auto-splits large LED arrays across universes
+- **Multi-device**: drives several LED controllers at once, each with its own layout and effect
 
 ## Quick Start
 
@@ -110,6 +111,33 @@ layout = "strip"                # strip (default) | matrix | ring
 enabled = false                 # Web UI with live visualization and effect controls
 port = 8080
 ```
+
+### Several LED devices
+
+Add one `[[outputs]]` block per device to show different effects at the same time. The audio is analyzed only once.
+
+```toml
+[output]
+protocol = "ddp"
+fps = 60
+
+[[outputs]]                     # LED strip
+target = "192.168.1.100"
+effect = "chromafreq"
+leds = { count = 240, rgb_order = "RGB" }
+
+[[outputs]]                     # 32x8 matrix
+target = "192.168.1.101"
+effect = "spectrogram"
+params = { brightness = 0.8 }
+leds = { layout = "matrix", width = 32, height = 8, serpentine = false, rgb_order = "RGB" }
+```
+
+- With `[[outputs]]`, the sections `[output]` and `[effect]` only provide defaults for `protocol`, `universe`, `effect`, `params` and `rgb_order`. The `target` in `[output]` is not used.
+- `fps`, `idle_timeout` and `silence_threshold` apply to all devices and come from `[output]`.
+- `target = "auto"` only works in `[output]`.
+- With E1.31 multicast, give each device its own `universe` range.
+- The web UI shows and controls the first device.
 
 ## Cross-Compilation for Raspberry Pi
 
@@ -326,7 +354,7 @@ Audio callback → RingBuffer(SPSC, 8192 samples)
   - *Matrix Rain* — Beat-triggered drops, tempo controls speed, frequency controls color
   - *Game of Life + Audio* — Cellular automata seeded by beats, frequency alters evolution rules
 - **Scenes/presets** — Save and recall effect + parameter combinations
-- **Multi-device output** — Drive multiple LED controllers simultaneously. Three modes: **mirror** (same frame to all devices, default for `target = "auto"`), **chain** (devices form one continuous strip, requires explicit config), **segments** (manual LED-range-to-device mapping). `MultiSegmentOutput` wraps multiple outputs behind the `LedOutput` trait.
+- **Multi-device output** — ~~Drive multiple LED controllers simultaneously, each with its own layout and effect~~ via `[[outputs]]`. Remaining: **chain** (devices form one continuous strip), **segments** (manual LED-range-to-device mapping), and using all devices found by `target = "auto"`.
 
 ## License
 

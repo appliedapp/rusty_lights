@@ -122,11 +122,22 @@ fn run_visualizer(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Some(ref effect) = cli.effect {
         config.effect.name = effect.clone();
+        for device in &mut config.outputs {
+            device.effect = None;
+        }
     }
 
     // WLED auto-discovery and config detection
     #[cfg(feature = "wled")]
-    if config.output.target.eq_ignore_ascii_case("auto") {
+    if !config.outputs.is_empty() {
+        let resolved = config.resolved_outputs();
+        for (device, output) in config.outputs.iter_mut().zip(resolved) {
+            device.leds = output.leds;
+            if output.protocol == "ddp" {
+                rusty_lights::wled::apply_wled_config(&device.target, &mut device.leds);
+            }
+        }
+    } else if config.output.target.eq_ignore_ascii_case("auto") {
         if let Some(ip) = rusty_lights::wled::discover_wled() {
             config.output.target = ip;
             if config.output.protocol == "e131" {
@@ -148,14 +159,16 @@ fn run_visualizer(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         config.dsp.fft_size,
         config.dsp.mel_bands
     );
-    log::info!("Effect: {}", config.effect.name);
-    log::info!(
-        "Output: {} to {} ({} LEDs @ {} FPS)",
-        config.output.protocol,
-        config.output.target,
-        config.output.leds.led_count(),
-        config.output.fps
-    );
+    for output in config.resolved_outputs() {
+        log::info!(
+            "Output: {} to {} ({} LEDs @ {} FPS), effect: {}",
+            output.protocol,
+            output.target,
+            output.leds.led_count(),
+            config.output.fps,
+            output.effect.name
+        );
+    }
 
     #[cfg(feature = "http")]
     if config.http.enabled {
@@ -280,6 +293,19 @@ fn show_config(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
     println!("  count = {}", config.output.leds.led_count());
     println!("  rgb_order = \"{}\"", config.output.leds.order());
 
+    if !config.outputs.is_empty() {
+        for output in config.resolved_outputs() {
+            println!();
+            println!("[[outputs]]");
+            println!("  target = \"{}\"", output.target);
+            println!("  protocol = \"{}\"", output.protocol);
+            println!("  universe = {}", output.universe);
+            println!("  effect = \"{}\"", output.effect.name);
+            println!("  leds: {:?}", output.leds.layout());
+            println!("  rgb_order = \"{}\"", output.leds.order());
+        }
+    }
+
     println!();
     println!("Available protocols: {:?}", available_protocols());
 
@@ -300,12 +326,11 @@ fn run_test_pattern(num_leds: usize, cli: &Cli) -> Result<(), Box<dyn std::error
         Config::default()
     };
 
-    let mut output = create_output(
-        &config.output.protocol,
-        &config.output.target,
-        config.output.universe,
-        num_leds,
-    )?;
+    let devices = config.resolved_outputs();
+    let mut outputs = devices
+        .iter()
+        .map(|device| create_output(&device.protocol, &device.target, device.universe, num_leds))
+        .collect::<Result<Vec<_>, _>>()?;
 
     let mut rate_limiter = RateLimiter::new(60);
 
@@ -314,11 +339,9 @@ fn run_test_pattern(num_leds: usize, cli: &Cli) -> Result<(), Box<dyn std::error
         .map(|i| Rgb::from_hsv(i as f32 * 360.0 / num_leds as f32, 1.0, 0.5))
         .collect();
 
-    log::info!(
-        "Sending to {} via {}",
-        config.output.target,
-        config.output.protocol
-    );
+    for device in &devices {
+        log::info!("Sending to {} via {}", device.target, device.protocol);
+    }
 
     // Animate for 3 seconds (180 frames at 60fps)
     for frame in 0..180 {
@@ -329,13 +352,17 @@ fn run_test_pattern(num_leds: usize, cli: &Cli) -> Result<(), Box<dyn std::error
             *led = Rgb::from_hsv(hue, 1.0, 0.5);
         }
 
-        output.send(&leds)?;
+        for output in &mut outputs {
+            output.send(&leds)?;
+        }
         rate_limiter.wait();
     }
 
     // Turn off LEDs
     leds.fill(Rgb::black());
-    output.send(&leds)?;
+    for output in &mut outputs {
+        output.send(&leds)?;
+    }
 
     log::info!("Test pattern complete.");
     Ok(())

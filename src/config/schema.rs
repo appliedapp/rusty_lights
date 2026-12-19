@@ -13,7 +13,53 @@ pub struct Config {
     pub dsp: DspConfig,
     pub effect: EffectConfig,
     pub output: OutputConfig,
+    /// LED devices with their own effect. When present, `output` and `effect`
+    /// only provide the defaults for them.
+    pub outputs: Vec<DeviceConfig>,
     pub http: HttpConfig,
+}
+
+impl Config {
+    /// All LED devices to drive, with defaults filled in. Never empty.
+    ///
+    /// Without `[[outputs]]` this is the single device from `[output]`, showing
+    /// the effect from `[effect]`.
+    pub fn resolved_outputs(&self) -> Vec<ResolvedOutput> {
+        let default = ResolvedOutput {
+            protocol: self.output.protocol.clone(),
+            target: self.output.target.clone(),
+            universe: self.output.universe,
+            leds: self.output.leds.clone(),
+            effect: self.effect.clone(),
+        };
+        if self.outputs.is_empty() {
+            return vec![default];
+        }
+
+        self.outputs
+            .iter()
+            .map(|device| {
+                let mut leds = device.leds.clone();
+                leds.rgb_order = leds.rgb_order.or_else(|| default.leds.rgb_order.clone());
+                ResolvedOutput {
+                    protocol: device
+                        .protocol
+                        .clone()
+                        .unwrap_or_else(|| default.protocol.clone()),
+                    target: device.target.clone(),
+                    universe: device.universe.unwrap_or(default.universe),
+                    leds,
+                    effect: EffectConfig {
+                        name: device
+                            .effect
+                            .clone()
+                            .unwrap_or_else(|| default.effect.name.clone()),
+                        params: device.params.or(&default.effect.params),
+                    },
+                }
+            })
+            .collect()
+    }
 }
 
 // Default is derived via serde(default) on all fields
@@ -110,6 +156,18 @@ pub struct EffectParams {
     pub brightness: Option<f32>,
 }
 
+impl EffectParams {
+    /// Fill in parameters that are not set from `defaults`
+    fn or(&self, defaults: &Self) -> Self {
+        Self {
+            gradient: self.gradient.clone().or_else(|| defaults.gradient.clone()),
+            mirror: self.mirror.or(defaults.mirror),
+            speed: self.speed.or(defaults.speed),
+            brightness: self.brightness.or(defaults.brightness),
+        }
+    }
+}
+
 /// Output configuration
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -152,6 +210,37 @@ impl Default for OutputConfig {
             segments: Vec::new(),
         }
     }
+}
+
+/// LED device with its own effect (`[[outputs]]`)
+///
+/// Everything except `target` and `leds` falls back to `[output]` and `[effect]`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct DeviceConfig {
+    /// Target address (multicast or unicast IP)
+    pub target: String,
+    /// Output protocol: "e131", "ddp", or "artnet"
+    pub protocol: Option<String>,
+    /// Starting universe number (for E1.31 and Art-Net)
+    pub universe: Option<u16>,
+    /// Effect name
+    pub effect: Option<String>,
+    /// Effect-specific parameters
+    #[serde(default)]
+    pub params: EffectParams,
+    /// LED configuration. Only `rgb_order` falls back to `[output.leds]`.
+    #[serde(default)]
+    pub leds: LedConfig,
+}
+
+/// LED device with all defaults filled in, see [`Config::resolved_outputs`]
+#[derive(Debug, Clone)]
+pub struct ResolvedOutput {
+    pub protocol: String,
+    pub target: String,
+    pub universe: u16,
+    pub leds: LedConfig,
+    pub effect: EffectConfig,
 }
 
 /// LED strip configuration
@@ -254,4 +343,108 @@ pub struct OutputSegment {
     pub start_led: usize,
     /// Ending LED index
     pub end_led: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn single_output_without_devices() {
+        let config = Config::parse(
+            r#"
+            [effect]
+            name = "pulse"
+            [output]
+            protocol = "ddp"
+            target = "10.0.0.1"
+            [output.leds]
+            count = 42
+            "#,
+        )
+        .unwrap();
+
+        let outputs = config.resolved_outputs();
+        assert_eq!(outputs.len(), 1);
+        assert_eq!(outputs[0].protocol, "ddp");
+        assert_eq!(outputs[0].target, "10.0.0.1");
+        assert_eq!(outputs[0].leds.led_count(), 42);
+        assert_eq!(outputs[0].effect.name, "pulse");
+    }
+
+    #[test]
+    fn devices_override_defaults() {
+        let config = Config::parse(
+            r#"
+            [effect]
+            name = "chromafreq"
+            [effect.params]
+            brightness = 0.5
+            [output]
+            protocol = "ddp"
+            target = "10.0.0.1"
+            [output.leds]
+            count = 42
+            rgb_order = "RGB"
+
+            [[outputs]]
+            target = "10.0.0.2"
+            leds = { count = 240 }
+
+            [[outputs]]
+            target = "10.0.0.3"
+            protocol = "e131"
+            universe = 5
+            effect = "spectrogram"
+            params = { speed = 2.0 }
+            leds = { layout = "matrix", width = 32, height = 8, rgb_order = "BGR" }
+            "#,
+        )
+        .unwrap();
+
+        let outputs = config.resolved_outputs();
+        assert_eq!(outputs.len(), 2, "[output] only provides defaults");
+
+        let first = &outputs[0];
+        assert_eq!((first.target.as_str(), first.universe), ("10.0.0.2", 1));
+        assert_eq!(first.protocol, "ddp");
+        assert_eq!(first.effect.name, "chromafreq");
+        assert_eq!(first.effect.params.brightness, Some(0.5));
+        assert_eq!(first.leds.led_count(), 240);
+        assert_eq!(first.leds.order(), "RGB");
+
+        let second = &outputs[1];
+        assert_eq!((second.target.as_str(), second.universe), ("10.0.0.3", 5));
+        assert_eq!(second.protocol, "e131");
+        assert_eq!(second.effect.name, "spectrogram");
+        assert_eq!(second.effect.params.speed, Some(2.0));
+        assert_eq!(second.effect.params.brightness, Some(0.5));
+        assert_eq!(second.leds.led_count(), 256);
+        assert_eq!(second.leds.order(), "BGR");
+    }
+
+    #[test]
+    fn led_count_is_not_inherited() {
+        let config =
+            Config::parse("[output.leds]\ncount = 42\n[[outputs]]\ntarget = \"10.0.0.2\"").unwrap();
+        assert_eq!(config.resolved_outputs()[0].leds.count, None);
+    }
+
+    #[test]
+    fn device_needs_target() {
+        assert!(Config::parse("[[outputs]]\neffect = \"pulse\"").is_err());
+    }
+
+    #[test]
+    fn example_config_is_valid() {
+        let example = include_str!("../../rusty_lights.example.toml");
+        assert_eq!(Config::parse(example).unwrap().resolved_outputs().len(), 1);
+
+        // The commented-out devices at the end must work as well
+        let (_, devices) = example.split_once("# [[outputs]]").unwrap();
+        let devices = format!("[[outputs]]{}", devices.replace("\n# ", "\n"));
+        let outputs = Config::parse(&devices).unwrap().resolved_outputs();
+        assert_eq!(outputs.len(), 2);
+        assert!(outputs.iter().all(|output| output.protocol == "ddp"));
+    }
 }

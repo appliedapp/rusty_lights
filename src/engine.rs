@@ -5,10 +5,11 @@
 //! Orchestrates the full audio-to-LED pipeline.
 
 use crate::audio::{AudioBackend, RingBuffer, create_backend};
-use crate::config::Config;
+use crate::config::{Config, ResolvedOutput};
 use crate::dsp::{DspConfig, DspPipeline};
-use crate::effects::{EffectRegistry, FrameContext, Rgb};
-use crate::output::{RateLimiter, create_output};
+use crate::effects::{Effect, EffectError, EffectRegistry, FrameContext, Rgb};
+use crate::layout::Layout;
+use crate::output::{LedOutput, OutputError, RateLimiter, create_output};
 use crate::util::{RgbOrder, reorder_leds};
 
 use std::sync::Arc;
@@ -19,7 +20,8 @@ use thiserror::Error;
 
 type FrameData = (Vec<Rgb>, Vec<f32>, Option<f32>);
 
-/// Config update messages from the web UI
+/// Config update messages from the web UI. Effect and brightness apply to the
+/// first output, which is also the one shown in the UI.
 #[derive(Debug)]
 pub enum ConfigUpdateMsg {
     SetEffect(String),
@@ -108,13 +110,14 @@ impl Engine {
                 frame_tx = Some(ftx);
                 config_rx = Some(crx);
 
+                let shown = self.config.resolved_outputs().swap_remove(0);
                 let web_handle = crate::web::start(
                     self.config.http.port,
                     frx,
                     ctx,
                     self.running.clone(),
-                    self.config.effect.name.clone(),
-                    self.config.effect.params.brightness.unwrap_or(1.0),
+                    shown.effect.name,
+                    shown.effect.params.brightness.unwrap_or(1.0),
                     self.config.dsp.smoothing,
                     self.config.dsp.beat_sensitivity,
                 )
@@ -200,6 +203,83 @@ impl Drop for Engine {
     }
 }
 
+/// LED device with its own effect, fed from the shared audio analysis
+struct OutputChannel {
+    config: ResolvedOutput,
+    layout: Layout,
+    rgb_order: RgbOrder,
+    effect: Box<dyn Effect>,
+    leds: Vec<Rgb>,
+    /// None while the device is released due to silence
+    sender: Option<Box<dyn LedOutput>>,
+}
+
+impl OutputChannel {
+    fn new(config: ResolvedOutput, registry: &EffectRegistry) -> Result<Self, EngineError> {
+        let layout = config.leds.layout();
+
+        let mut effect = registry.create(&config.effect.name, &layout)?;
+        if let Some(brightness) = config.effect.params.brightness {
+            let _ = effect.set_param("brightness", brightness);
+        }
+        if let Some(speed) = config.effect.params.speed {
+            let _ = effect.set_param("speed", speed);
+        }
+
+        let mut channel = Self {
+            layout,
+            rgb_order: RgbOrder::parse(config.leds.order()),
+            effect,
+            leds: vec![Rgb::black(); layout.led_count()],
+            sender: None,
+            config,
+        };
+        channel.connect()?;
+        Ok(channel)
+    }
+
+    fn is_connected(&self) -> bool {
+        self.sender.is_some()
+    }
+
+    fn connect(&mut self) -> Result<(), OutputError> {
+        self.sender = Some(create_output(
+            &self.config.protocol,
+            &self.config.target,
+            self.config.universe,
+            self.layout.led_count(),
+        )?);
+        Ok(())
+    }
+
+    fn set_effect(&mut self, registry: &EffectRegistry, name: &str) -> Result<(), EffectError> {
+        self.effect = registry.create(name, &self.layout)?;
+        Ok(())
+    }
+
+    fn render(&mut self, ctx: &FrameContext) {
+        self.effect.render(ctx, &mut self.leds);
+    }
+
+    /// Send the rendered frame. Errors are only logged, so that one device
+    /// cannot affect the others.
+    fn send(&mut self) {
+        reorder_leds(&mut self.leds, self.rgb_order);
+        if let Some(ref mut sender) = self.sender
+            && let Err(e) = sender.send(&self.leds)
+        {
+            log::warn!("Output to {} failed: {}", self.config.target, e);
+        }
+    }
+
+    /// Turn off the LEDs and disconnect
+    fn release(&mut self) {
+        self.leds.fill(Rgb::black());
+        self.send();
+        self.sender = None;
+    }
+}
+
 /// Main processing loop
 fn run_processing_loop(
     config: Config,
@@ -220,42 +300,22 @@ fn run_processing_loop(
     };
     let mut dsp = DspPipeline::new(&dsp_config)?;
 
-    // Resolve LED layout (strip/matrix/ring) once; effects and buffers derive from it.
-    let layout = config.output.leds.layout();
-
-    // Initialize effect
+    // Initialize outputs, each with its own effect
     let registry = EffectRegistry::new();
-    let mut effect = registry.create(&config.effect.name, &layout)?;
-
-    // Apply effect parameters
-    if let Some(brightness) = config.effect.params.brightness {
-        let _ = effect.set_param("brightness", brightness);
-    }
-    if let Some(speed) = config.effect.params.speed {
-        let _ = effect.set_param("speed", speed);
-    }
-
-    // Initialize output
-    let output = create_output(
-        &config.output.protocol,
-        &config.output.target,
-        config.output.universe,
-        layout.led_count(),
-    )?;
+    let mut channels = config
+        .resolved_outputs()
+        .into_iter()
+        .map(|output| OutputChannel::new(output, &registry))
+        .collect::<Result<Vec<_>, _>>()?;
 
     // Initialize rate limiter
     let mut rate_limiter = RateLimiter::new(config.output.fps);
 
     // Allocate buffers
     let fft_size = config.dsp.fft_size;
-    let num_leds = layout.led_count();
-    let rgb_order = RgbOrder::parse(config.output.leds.order());
-
     let mut audio_buffer = vec![0.0f32; fft_size];
-    let mut led_buffer = vec![Rgb::black(); num_leds];
 
     let mut frame_count: u64 = 0;
-    let mut output: Option<Box<dyn crate::output::LedOutput>> = Some(output);
     let idle_timeout = if config.output.idle_timeout > 0 {
         Some(std::time::Duration::from_secs(
             config.output.idle_timeout * 60,
@@ -268,11 +328,18 @@ fn run_processing_loop(
     let mut last_frame_time = std::time::Instant::now();
     let mut idle = false;
 
+    for channel in &channels {
+        log::info!(
+            "{} effect on {} LEDs at {}",
+            channel.config.effect.name,
+            channel.leds.len(),
+            channel.config.target
+        );
+    }
     log::info!(
-        "Processing loop started: {} LEDs, {} FPS, {} effect",
-        num_leds,
-        config.output.fps,
-        config.effect.name
+        "Processing loop started: {} output(s), {} FPS",
+        channels.len(),
+        config.output.fps
     );
 
     // Main loop
@@ -281,15 +348,14 @@ fn run_processing_loop(
         if let Some(ref rx) = config_rx {
             while let Ok(msg) = rx.try_recv() {
                 match msg {
-                    ConfigUpdateMsg::SetEffect(name) => match registry.create(&name, &layout) {
-                        Ok(new_effect) => {
-                            effect = new_effect;
-                            log::info!("Effect changed to: {}", name);
+                    ConfigUpdateMsg::SetEffect(name) => {
+                        match channels[0].set_effect(&registry, &name) {
+                            Ok(()) => log::info!("Effect changed to: {}", name),
+                            Err(e) => log::warn!("Failed to set effect '{}': {}", name, e),
                         }
-                        Err(e) => log::warn!("Failed to set effect '{}': {}", name, e),
-                    },
+                    }
                     ConfigUpdateMsg::SetBrightness(v) => {
-                        let _ = effect.set_param("brightness", v);
+                        let _ = channels[0].effect.set_param("brightness", v);
                     }
                     ConfigUpdateMsg::SetSmoothing(v) => {
                         dsp.set_smoothing(v);
@@ -313,27 +379,19 @@ fn run_processing_loop(
             if active {
                 last_audio_time = std::time::Instant::now();
 
-                // Reconnect output if we were idle
+                // Reconnect outputs if we were idle. Deliberately do NOT reset the
+                // DSP/effects here: the AGC freezes its gain during silence (it
+                // only adapts on peaks > 0.001), so the preserved gain lets the
+                // strip light up at the correct level immediately on resume.
+                // Resetting would drop the gain to 1.0 and leave low-energy bands
+                // dark while the AGC slowly re-adapts.
                 if idle {
                     log::info!("Audio resumed, reconnecting output");
-                    match create_output(
-                        &config.output.protocol,
-                        &config.output.target,
-                        config.output.universe,
-                        num_leds,
-                    ) {
-                        Ok(new_output) => {
-                            output = Some(new_output);
-                            idle = false;
-                            // Deliberately do NOT reset the DSP/effect here: the
-                            // AGC freezes its gain during silence (it only adapts
-                            // on peaks > 0.001), so the preserved gain lets the
-                            // strip light up at the correct level immediately on
-                            // resume. Resetting would drop the gain to 1.0 and
-                            // leave low-energy bands dark while the AGC slowly
-                            // re-adapts.
-                        }
-                        Err(e) => log::warn!("Failed to reconnect output: {}", e),
+                    idle = false;
+                }
+                for channel in channels.iter_mut().filter(|c| !c.is_connected()) {
+                    if let Err(e) = channel.connect() {
+                        log::warn!("Failed to reconnect {}: {}", channel.config.target, e);
                     }
                 }
             }
@@ -344,7 +402,7 @@ fn run_processing_loop(
                 // Process through DSP pipeline
                 let dsp_result = dsp.process(&audio_buffer);
 
-                // Render effect
+                // Render and send each output
                 let dt = last_frame_time.elapsed().as_secs_f32();
                 last_frame_time = std::time::Instant::now();
                 let ctx = FrameContext {
@@ -353,27 +411,25 @@ fn run_processing_loop(
                     beat: dsp_result.beat,
                     dt,
                 };
-                effect.render(&ctx, &mut led_buffer);
+                for (i, channel) in channels.iter_mut().enumerate() {
+                    if !channel.is_connected() {
+                        continue;
+                    }
+                    channel.render(&ctx);
 
-                // Send frame to web UI (~30fps: every other frame)
-                if let Some(ref tx) = frame_tx
-                    && frame_count.is_multiple_of(2)
-                {
-                    let _ = tx.send((
-                        led_buffer.clone(),
-                        dsp_result.mel_bands.to_vec(),
-                        dsp_result.beat,
-                    ));
-                }
+                    // Show the first output in the web UI (~30fps: every other frame)
+                    if i == 0
+                        && let Some(ref tx) = frame_tx
+                        && frame_count.is_multiple_of(2)
+                    {
+                        let _ = tx.send((
+                            channel.leds.clone(),
+                            dsp_result.mel_bands.to_vec(),
+                            dsp_result.beat,
+                        ));
+                    }
 
-                // Apply RGB channel reordering directly on the Rgb slice
-                reorder_leds(&mut led_buffer, rgb_order);
-
-                // Send to output
-                if let Some(ref mut out) = output
-                    && let Err(e) = out.send(&led_buffer)
-                {
-                    log::warn!("Output send failed: {}", e);
+                    channel.send();
                 }
 
                 frame_count += 1;
@@ -391,12 +447,7 @@ fn run_processing_loop(
                 "No audio for {} min, releasing output connection",
                 config.output.idle_timeout
             );
-            // Send a final black frame before disconnecting.
-            if let Some(ref mut out) = output {
-                led_buffer.fill(Rgb::black());
-                let _ = out.send(&led_buffer);
-            }
-            output = None;
+            channels.iter_mut().for_each(OutputChannel::release);
             idle = true;
         }
 
@@ -405,10 +456,7 @@ fn run_processing_loop(
     }
 
     // Turn off LEDs on shutdown
-    led_buffer.fill(Rgb::black());
-    if let Some(ref mut out) = output {
-        let _ = out.send(&led_buffer);
-    }
+    channels.iter_mut().for_each(OutputChannel::release);
 
     log::info!(
         "Processing loop stopped. Frames: {}, Dropped: {}",
@@ -431,7 +479,127 @@ fn rms(samples: &[f32]) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::rms;
+    use super::*;
+    use std::net::UdpSocket;
+    use std::time::Duration;
+
+    const DDP_PORT: u16 = 4048;
+    const DDP_HEADER_SIZE: usize = 10;
+
+    fn receiver(ip: &str) -> UdpSocket {
+        let socket = UdpSocket::bind((ip, DDP_PORT)).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        socket
+    }
+
+    /// LED data of the next DDP packet
+    fn receive(socket: &UdpSocket) -> Vec<u8> {
+        let mut buf = [0u8; 2048];
+        let len = socket.recv(&mut buf).expect("no packet received");
+        buf[DDP_HEADER_SIZE..len].to_vec()
+    }
+
+    fn is_black(data: &[u8]) -> bool {
+        data.iter().all(|&v| v == 0)
+    }
+
+    #[test]
+    fn outputs_show_their_own_effects() {
+        let strip = receiver("127.0.0.81");
+        let matrix = receiver("127.0.0.82");
+        let config = Config::parse(
+            r#"
+            [effect]
+            name = "pulse"
+            [output]
+            protocol = "ddp"
+            [output.leds]
+            rgb_order = "RGB"
+            [[outputs]]
+            target = "127.0.0.81"
+            leds = { count = 10 }
+            [[outputs]]
+            target = "127.0.0.82"
+            effect = "spectrogram"
+            leds = { layout = "matrix", width = 8, height = 4, serpentine = false }
+            "#,
+        )
+        .unwrap();
+
+        let ring_buffer = Arc::new(RingBuffer::new(8192));
+        let running = Arc::new(AtomicBool::new(true));
+        let handle = {
+            let (ring_buffer, running) = (ring_buffer.clone(), running.clone());
+            thread::spawn(move || run_processing_loop(config, ring_buffer, running, None, None))
+        };
+
+        // Play a 100 Hz tone until both outputs have shown something
+        let mut phase = 0.0f32;
+        let (mut strip_frame, mut matrix_frame) = (Vec::new(), Vec::new());
+        for _ in 0..30 {
+            for _ in 0..512 {
+                phase = (phase + 100.0 / 48000.0).fract();
+                ring_buffer.push((phase * std::f32::consts::TAU).sin() * 0.5);
+            }
+            strip_frame = receive(&strip);
+            matrix_frame = receive(&matrix);
+        }
+        running.store(false, Ordering::SeqCst);
+        handle.join().unwrap().unwrap();
+
+        // "pulse" lights the whole strip
+        assert_eq!(strip_frame.len(), 10 * 3);
+        assert!(strip_frame.chunks(3).all(|led| !is_black(led)));
+
+        // The spectrogram shows the low tone in the bottom row only
+        assert_eq!(matrix_frame.len(), 8 * 4 * 3);
+        let rows: Vec<&[u8]> = matrix_frame.chunks(8 * 3).collect();
+        assert!(is_black(rows[0]) && !is_black(rows[3]));
+
+        // Both are turned off at the end
+        assert!(is_black(&receive(&strip)));
+        assert!(is_black(&receive(&matrix)));
+    }
+
+    #[test]
+    fn released_output_can_reconnect() {
+        let socket = receiver("127.0.0.83");
+        let config = Config::parse(
+            r#"
+            [effect]
+            name = "pulse"
+            [output]
+            protocol = "ddp"
+            target = "127.0.0.83"
+            [output.leds]
+            count = 10
+            "#,
+        )
+        .unwrap();
+        let output = config.resolved_outputs().remove(0);
+        let mut channel = OutputChannel::new(output, &EffectRegistry::new()).unwrap();
+        let ctx = FrameContext {
+            mel_bands: &[0.5; 24],
+            magnitude: &[0.1; 257],
+            beat: Some(1.0),
+            dt: 1.0 / 60.0,
+        };
+
+        channel.render(&ctx);
+        channel.send();
+        assert!(!is_black(&receive(&socket)));
+
+        channel.release();
+        assert!(!channel.is_connected());
+        assert!(is_black(&receive(&socket)));
+
+        channel.connect().unwrap();
+        channel.render(&ctx);
+        channel.send();
+        assert!(!is_black(&receive(&socket)));
+    }
 
     #[test]
     fn rms_of_silence_is_zero() {

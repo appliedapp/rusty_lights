@@ -40,15 +40,19 @@ rgb_order = "GRB"           # RGB | GRB | BGR (depends on LED strip)
 enabled = false               # Enable browser debug UI (requires --features http)
 port = 8080                    # Web UI port
 
-# Optional: Multiple output segments for complex setups
-# [[output.segments]]
-# target = "192.168.1.100"
-# universe = 1
-# start_led = 0
-# end_led = 150
+# Optional: several LED devices at once, each with its own effect. [output] and
+# [effect] then only provide defaults for protocol, universe, effect, params and
+# rgb_order. fps and the idle settings always come from [output].
 #
-# [[output.segments]]
+# [[outputs]]
+# target = "192.168.1.100"
+# protocol = "ddp"
+# effect = "chromafreq"
+# leds = { count = 240, rgb_order = "RGB" }
+#
+# [[outputs]]
 # target = "192.168.1.101"
-# universe = 2
-# start_led = 150
-# end_led = 300
+# protocol = "ddp"
+# effect = "spectrogram"
+# params = { speed = 1.0, brightness = 0.8 }
+# leds = { layout = "matrix", width = 32, height = 8, serpentine = false, rgb_order = "RGB" }
