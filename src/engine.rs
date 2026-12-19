@@ -237,6 +237,7 @@ fn run_processing_loop(
         &config.output.protocol,
         &config.output.target,
         config.output.universe,
+        config.output.leds.led_count(),
     )?;
 
     // Initialize rate limiter
@@ -315,6 +316,7 @@ fn run_processing_loop(
                         &config.output.protocol,
                         &config.output.target,
                         config.output.universe,
+                        num_leds,
                     ) {
                         Ok(new_output) => {
                             output = Some(new_output);

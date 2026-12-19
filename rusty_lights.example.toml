@@ -27,7 +27,7 @@ brightness = 1.0
 [output]
 protocol = "e131"           # e131 | ddp | artnet
 target = "239.255.0.1"      # Multicast address or IP of LED controller
-universe = 1
+universe = 1                # First universe (e131, artnet), one per 170 LEDs: 300 LEDs use 1 and 2
 fps = 60
 idle_timeout = 1            # Minutes of silence before releasing the channel (0 = disabled)
 silence_threshold = 0.001   # RMS level (linear) below which audio counts as silence (~-60 dBFS)

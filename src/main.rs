@@ -304,6 +304,7 @@ fn run_test_pattern(num_leds: usize, cli: &Cli) -> Result<(), Box<dyn std::error
         &config.output.protocol,
         &config.output.target,
         config.output.universe,
+        num_leds,
     )?;
 
     let mut rate_limiter = RateLimiter::new(60);

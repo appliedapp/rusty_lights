@@ -117,7 +117,8 @@ pub struct OutputConfig {
     pub protocol: String,
     /// Target address (multicast or unicast IP)
     pub target: String,
-    /// Starting universe number (for E1.31)
+    /// Starting universe number (for E1.31 and Art-Net). Every 170 LEDs take up
+    /// one universe, so 300 LEDs starting at universe 1 use universes 1 and 2.
     pub universe: u16,
     /// Target frames per second
     pub fps: u32,

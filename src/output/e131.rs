@@ -6,6 +6,7 @@ use super::{LedOutput, OutputError};
 use crate::effects::Rgb;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
+use std::sync::LazyLock;
 use uuid::Uuid;
 
 /// E1.31 packet header size
@@ -16,6 +17,9 @@ const DMX_MAX_SIZE: usize = 512;
 
 /// E1.31 port
 const E131_PORT: u16 = 5568;
+
+/// Component Identifier, shared by all universes so that receivers see a single source
+static CID: LazyLock<Uuid> = LazyLock::new(Uuid::new_v4);
 
 /// E1.31/sACN sender
 pub struct E131Sender {
@@ -88,7 +92,6 @@ impl E131Sender {
     /// Initialize static packet header fields
     fn init_packet_header(&mut self) {
         let buf = &mut self.packet_buffer;
-        let cid = Uuid::new_v4();
 
         // Root Layer
         buf[0..2].copy_from_slice(&0x0010u16.to_be_bytes()); // Preamble size
@@ -99,7 +102,7 @@ impl E131Sender {
         buf[18..22].copy_from_slice(&0x00000004u32.to_be_bytes()); // Root Vector
 
         // CID (Component Identifier)
-        buf[22..38].copy_from_slice(cid.as_bytes());
+        buf[22..38].copy_from_slice(CID.as_bytes());
 
         // Framing Vector
         buf[40..44].copy_from_slice(&0x00000002u32.to_be_bytes());
