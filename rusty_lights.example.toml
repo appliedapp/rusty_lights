@@ -17,7 +17,7 @@ smoothing = 0.7             # 0.0 - 1.0 (higher = smoother)
 beat_sensitivity = 1.5      # 1.0 - 3.0 (higher = fewer beats detected)
 
 [effect]
-name = "spectrum"           # energy | spectrum | scroll | reactive | pulse | vumeter | chromafreq | spectrogram | equalizer
+name = "spectrum"           # energy | spectrum | scroll | reactive | pulse | vumeter | chromafreq | spectrogram | equalizer | fire
 
 [effect.params]
 gradient = "rainbow"        # rainbow | fire | ocean

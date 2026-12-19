@@ -11,7 +11,7 @@ Designed to run on a Raspberry Pi with sub-5% CPU usage.
 
 - **Audio backends**: PipeWire, ALSA, FIFO (for MPD-based players)
 - **DSP pipeline**: FFT, Mel filterbank, attack/release smoothing, AGC, beat detection
-- **9 effects**: energy, spectrum, scroll, reactive, pulse, vumeter, chromafreq, spectrogram, equalizer
+- **10 effects**: energy, spectrum, scroll, reactive, pulse, vumeter, chromafreq, spectrogram, equalizer, fire
 - **LED layouts**: linear strip, 2D matrix (serpentine or progressive wiring), and ring
 - **7 gradients**: rainbow, fire, ocean, forest, sunset, party, lava
 - **Output protocols**: E1.31/sACN, DDP (WLED), Art-Net
@@ -83,7 +83,7 @@ smoothing = 0.6                 # 0.0-1.0 (release time, higher = slower fade)
 beat_sensitivity = 1.5          # 1.0-3.0 (higher = fewer beats detected)
 
 [effect]
-name = "chromafreq"             # energy | spectrum | scroll | reactive | pulse | vumeter | chromafreq | spectrogram | equalizer
+name = "chromafreq"             # energy | spectrum | scroll | reactive | pulse | vumeter | chromafreq | spectrogram | equalizer | fire
 
 [effect.params]
 brightness = 1.0
@@ -327,6 +327,7 @@ Audio callback → RingBuffer(SPSC, 8192 samples)
 | `chromafreq` | Spectrum across LEDs, energy mapped to hue, attack controls brightness |
 | `spectrogram` | Scrolling time-frequency waterfall using the full FFT; 2D on a `matrix` layout, degrades to a single-row scroll on a strip. Takes 3 s to scroll across at `speed = 1.0` |
 | `equalizer` | One bar per column with falling peaks, for a `matrix` layout; shows the levels as brightness on a strip. `speed` controls how fast bars and peaks fall |
+| `fire` | Flames for a `matrix` layout: bass fans the whole fire, other frequencies the part above them (low on the left); embers on a strip. `speed` controls how fast the flames rise |
 
 ## DSP Tuning
 
@@ -347,6 +348,7 @@ Audio callback → RingBuffer(SPSC, 8192 samples)
 - **Performance optimizations** — ~~Bulk-copy ring buffer~~, ~~eliminate per-frame allocations in DDP sender~~, ~~remove redundant RGB↔DMX conversion in processing loop~~. Remaining: the web UI frame path still clones the LED and mel buffers per transmitted frame (`http` feature only, every second frame).
 - **2D matrix effects** — Compute-intensive effects for LED matrices that go far beyond microcontroller capabilities (the `Layout` foundation and per-frame FFT access via `FrameContext` are now in place):
   - ~~*Equalizer* — Bars with falling peaks~~ (`equalizer`)
+  - ~~*Fire* — Flames fanned by the music~~ (`fire`)
   - *Fluid Simulation* — 2D Navier-Stokes fluid dynamics, beats inject colored vortices, frequency bands control color and viscosity
   - *Shockwave Ripples* — Beat-triggered concentric waves with interference patterns, frequency maps to color
   - *Particle Fireworks* — Beat-spawned particles with gravity, bass creates explosions, hi-hat creates sparks

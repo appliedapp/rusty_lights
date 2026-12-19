@@ -12,11 +12,13 @@
 //! - **ChromaFreq**: Frequency bands as hue and brightness
 //! - **Spectrogram**: Frequencies over time, for matrices
 //! - **Equalizer**: Bars with falling peaks, for matrices
+//! - **Fire**: Flames fanned by the music, for matrices
 
 mod bands;
 mod chromafreq;
 mod energy;
 mod equalizer;
+mod fire;
 mod pulse;
 mod reactive;
 mod scroll;
@@ -28,6 +30,7 @@ mod vumeter;
 pub use chromafreq::ChromaFreqEffect;
 pub use energy::EnergyEffect;
 pub use equalizer::EqualizerEffect;
+pub use fire::FireEffect;
 pub use pulse::PulseEffect;
 pub use reactive::ReactiveEffect;
 pub use scroll::ScrollEffect;
@@ -73,6 +76,7 @@ impl EffectRegistry {
         });
         registry.register("spectrogram", |l| Box::new(SpectrogramEffect::new(l)));
         registry.register("equalizer", |l| Box::new(EqualizerEffect::new(l)));
+        registry.register("fire", |l| Box::new(FireEffect::new(l)));
 
         registry
     }
@@ -133,7 +137,8 @@ mod tests {
         assert!(effects.contains(&"vumeter"));
         assert!(effects.contains(&"spectrogram"));
         assert!(effects.contains(&"equalizer"));
-        assert_eq!(effects.len(), 9);
+        assert!(effects.contains(&"fire"));
+        assert_eq!(effects.len(), 10);
     }
 
     #[test]
