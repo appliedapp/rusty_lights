@@ -160,6 +160,60 @@ fn test_dsp_to_effect_pipeline() {
     assert!(has_color, "Effect should produce visible output");
 }
 
+/// Test that the spectrum effect shows low tones on the left and high tones on the right
+#[test]
+fn test_spectrum_separates_low_and_high_tones() {
+    const NUM_LEDS: usize = 300;
+
+    /// Brightness of each LED after playing a sine tone for a while
+    fn play_tone(freq: f32) -> Vec<u8> {
+        let mut dsp = DspPipeline::new(&DspConfig {
+            fft_size: 512,
+            mel_bands: 24,
+            sample_rate: 48000,
+            freq_min: 20.0,
+            freq_max: 18000.0,
+            smoothing: 0.7,
+            beat_sensitivity: 1.5,
+        })
+        .unwrap();
+        let mut effect = EffectRegistry::new().create("spectrum", NUM_LEDS).unwrap();
+        let mut leds = vec![Rgb::black(); NUM_LEDS];
+
+        let samples: Vec<f32> = (0..512 * 100)
+            .map(|i| (2.0 * std::f32::consts::PI * freq * i as f32 / 48000.0).sin() * 0.5)
+            .collect();
+        for frame in samples.chunks_exact(512) {
+            let result = dsp.process(frame);
+            effect.render(result.mel_bands, result.beat, &mut leds);
+        }
+
+        leds.iter().map(|led| led.r.max(led.g).max(led.b)).collect()
+    }
+
+    let peak = |leds: &[u8]| leds.iter().copied().max().unwrap();
+
+    let low = play_tone(100.0);
+    assert!(
+        peak(&low[..NUM_LEDS / 4]) > 100,
+        "bass should light the left"
+    );
+    assert!(
+        peak(&low[NUM_LEDS / 2..]) < 30,
+        "bass should not light the right"
+    );
+
+    let high = play_tone(8000.0);
+    assert!(
+        peak(&high[NUM_LEDS / 2..]) > 100,
+        "treble should light the right"
+    );
+    assert!(
+        peak(&high[..NUM_LEDS / 4]) < 30,
+        "treble should not light the left"
+    );
+}
+
 /// Test RGB color operations
 #[test]
 fn test_rgb_operations() {

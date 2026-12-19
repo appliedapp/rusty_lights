@@ -9,6 +9,8 @@ pub struct SpectrumEffect {
     num_leds: usize,
     /// Mapping from LED index to mel band index
     led_to_band: Box<[usize]>,
+    /// Number of bands `led_to_band` was computed for (0 = not computed yet)
+    mapped_bands: usize,
     /// Color gradient
     gradient: Gradient,
     /// Whether to mirror the effect
@@ -23,6 +25,7 @@ impl SpectrumEffect {
         Self {
             num_leds,
             led_to_band: vec![0; num_leds].into_boxed_slice(),
+            mapped_bands: 0,
             gradient: Gradient::rainbow(),
             mirror: false,
             brightness: 1.0,
@@ -46,6 +49,8 @@ impl SpectrumEffect {
 
             *band = (led_pos * num_bands / effective_leds).min(num_bands - 1);
         }
+
+        self.mapped_bands = num_bands;
     }
 
     /// Set the color gradient
@@ -68,8 +73,8 @@ impl Effect for SpectrumEffect {
             return;
         }
 
-        // Update mapping if bands changed
-        if self.led_to_band.iter().any(|&b| b >= mel_bands.len()) {
+        // Compute mapping on the first frame and whenever the number of bands changes
+        if self.mapped_bands != mel_bands.len() {
             self.update_mapping(mel_bands.len());
         }
 
@@ -94,7 +99,7 @@ impl Effect for SpectrumEffect {
             }
             "mirror" => {
                 self.mirror = value > 0.5;
-                self.update_mapping(24); // Default bands
+                self.mapped_bands = 0; // Recompute mapping on next render
                 Ok(())
             }
             _ => Err(EffectError::InvalidParameter(name.to_string())),
@@ -103,5 +108,58 @@ impl Effect for SpectrumEffect {
 
     fn reset(&mut self) {
         // Nothing to reset
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Render a frame in which only `band` has energy and return the lit LED indices
+    fn lit_leds(effect: &mut SpectrumEffect, num_bands: usize, band: usize) -> Vec<usize> {
+        let mut mel_bands = vec![0.0; num_bands];
+        mel_bands[band] = 1.0;
+        let mut leds = vec![Rgb::black(); effect.num_leds];
+        effect.render(&mel_bands, None, &mut leds);
+
+        (0..leds.len())
+            .filter(|&i| leds[i].r > 0 || leds[i].g > 0 || leds[i].b > 0)
+            .collect()
+    }
+
+    #[test]
+    fn test_each_band_has_its_own_leds() {
+        let mut effect = SpectrumEffect::new(240);
+        for band in 0..24 {
+            let expected: Vec<usize> = (band * 10..(band + 1) * 10).collect();
+            assert_eq!(lit_leds(&mut effect, 24, band), expected, "band {}", band);
+        }
+    }
+
+    #[test]
+    fn test_mapping_follows_band_count() {
+        let mut effect = SpectrumEffect::new(240);
+        for num_bands in [24, 12, 48] {
+            let width = 240 / num_bands;
+            let expected: Vec<usize> = (240 - width..240).collect();
+            assert_eq!(
+                lit_leds(&mut effect, num_bands, num_bands - 1),
+                expected,
+                "{} bands",
+                num_bands
+            );
+        }
+    }
+
+    #[test]
+    fn test_mirror() {
+        let mut effect = SpectrumEffect::new(320);
+        effect.set_param("mirror", 1.0).unwrap();
+
+        // Lowest band at both ends, highest band in the center
+        let ends: Vec<usize> = (0..5).chain(315..320).collect();
+        assert_eq!(lit_leds(&mut effect, 32, 0), ends);
+        let center: Vec<usize> = (155..165).collect();
+        assert_eq!(lit_leds(&mut effect, 32, 31), center);
     }
 }
