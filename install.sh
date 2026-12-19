@@ -19,26 +19,29 @@ esac
 
 echo "Detecting architecture: $DEB_ARCH"
 
-# Get latest release tag
-TAG=$(curl -sSL "https://api.github.com/repos/$REPO/releases/latest" | grep '"tag_name"' | cut -d'"' -f4)
-if [ -z "$TAG" ]; then
-    echo "Error: Could not determine latest release"
+# Find the package of the latest release. Its name contains a package revision,
+# so it cannot be derived from the version.
+URL=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" \
+    | grep -o "\"browser_download_url\": *\"[^\"]*_${DEB_ARCH}\.deb\"" | cut -d'"' -f4 | head -n 1) || true
+if [ -z "$URL" ]; then
+    echo "Error: Could not find a package for $DEB_ARCH in the latest release" >&2
     exit 1
 fi
 
-echo "Latest release: $TAG"
-
-# Download and install .deb
-DEB="rusty-lights_${TAG#v}_${DEB_ARCH}.deb"
-URL="https://github.com/$REPO/releases/download/$TAG/$DEB"
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+DEB="$TMP/rusty-lights.deb"
 
 echo "Downloading $URL ..."
-TMP=$(mktemp -d)
-curl -sSL -o "$TMP/$DEB" "$URL"
+if ! curl -fsSL -o "$DEB" "$URL"; then
+    echo "Error: Download failed" >&2
+    exit 1
+fi
 
+# Keep an existing configuration. dpkg would ask otherwise, but nobody can answer
+# when this script is piped into sh.
 echo "Installing..."
-dpkg -i "$TMP/$DEB"
-rm -rf "$TMP"
+dpkg -i --force-confold "$DEB" </dev/null
 
 echo ""
 echo "Done! Edit /etc/rusty_lights.conf, then:"
