@@ -137,7 +137,7 @@ leds = { layout = "matrix", width = 32, height = 8, serpentine = false, rgb_orde
 - `fps`, `idle_timeout` and `silence_threshold` apply to all devices and come from `[output]`.
 - `target = "auto"` only works in `[output]`.
 - With E1.31 multicast, give each device its own `universe` range.
-- The web UI shows and controls the first device.
+- The web UI shows all devices, with effect and brightness for each of them.
 
 ## Cross-Compilation for Raspberry Pi
 

@@ -3,12 +3,14 @@
 //! Per-client WebSocket read/write loop
 
 use std::net::TcpStream;
-use std::sync::mpsc;
+use std::sync::{Mutex, mpsc};
 
 use tungstenite::WebSocket;
 use tungstenite::protocol::Message;
 
 use crate::engine::ConfigUpdateMsg;
+
+use super::state::UiState;
 
 /// Run a WebSocket client loop.
 ///
@@ -19,9 +21,10 @@ pub fn run_client(
     mut ws: WebSocket<&TcpStream>,
     frame_rx: mpsc::Receiver<Vec<u8>>,
     config_tx: mpsc::Sender<ConfigUpdateMsg>,
-    initial_state: &str,
+    state: &Mutex<UiState>,
 ) {
     // Send initial config state
+    let initial_state = state.lock().unwrap().to_json();
     if ws.send(Message::Text(initial_state.into())).is_err() {
         return;
     }
@@ -35,7 +38,11 @@ pub fn run_client(
         // Try to read incoming messages (non-blocking)
         match ws.read() {
             Ok(Message::Text(text)) => {
-                handle_incoming_message(&text, &config_tx);
+                if let Ok(request) = serde_json::from_str(&text) {
+                    for message in state.lock().unwrap().update(&request) {
+                        let _ = config_tx.send(message);
+                    }
+                }
             }
             Ok(Message::Close(_)) => break,
             Ok(Message::Ping(data)) => {
@@ -59,23 +66,4 @@ pub fn run_client(
     }
 
     let _ = ws.close(None);
-}
-
-fn handle_incoming_message(text: &str, config_tx: &mpsc::Sender<ConfigUpdateMsg>) {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
-        return;
-    };
-
-    if let Some(effect) = value.get("effect").and_then(|v| v.as_str()) {
-        let _ = config_tx.send(ConfigUpdateMsg::SetEffect(effect.to_string()));
-    }
-    if let Some(brightness) = value.get("brightness").and_then(|v| v.as_f64()) {
-        let _ = config_tx.send(ConfigUpdateMsg::SetBrightness(brightness as f32));
-    }
-    if let Some(smoothing) = value.get("smoothing").and_then(|v| v.as_f64()) {
-        let _ = config_tx.send(ConfigUpdateMsg::SetSmoothing(smoothing as f32));
-    }
-    if let Some(sensitivity) = value.get("beat_sensitivity").and_then(|v| v.as_f64()) {
-        let _ = config_tx.send(ConfigUpdateMsg::SetBeatSensitivity(sensitivity as f32));
-    }
 }

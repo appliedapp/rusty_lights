@@ -5,7 +5,7 @@
 //! Orchestrates the full audio-to-LED pipeline.
 
 use crate::audio::{AudioBackend, RingBuffer, create_backend};
-use crate::config::{Config, ResolvedOutput};
+use crate::config::{Config, EffectParams, ResolvedOutput};
 use crate::dsp::{DspConfig, DspPipeline};
 use crate::effects::{Effect, EffectError, EffectRegistry, FrameContext, Rgb};
 use crate::layout::Layout;
@@ -18,14 +18,20 @@ use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use thiserror::Error;
 
-type FrameData = (Vec<Rgb>, Vec<f32>, Option<f32>);
+/// Rendered frame for the web UI
+pub struct FrameData {
+    /// LED colors of every output, in the order of the configuration
+    pub outputs: Vec<Vec<Rgb>>,
+    pub mel_bands: Vec<f32>,
+    pub beat: Option<f32>,
+}
 
 /// Config update messages from the web UI. Effect and brightness apply to the
-/// first output, which is also the one shown in the UI.
+/// output with the given index.
 #[derive(Debug)]
 pub enum ConfigUpdateMsg {
-    SetEffect(String),
-    SetBrightness(f32),
+    SetEffect(usize, String),
+    SetBrightness(usize, f32),
     SetSmoothing(f32),
     SetBeatSensitivity(f32),
 }
@@ -110,16 +116,12 @@ impl Engine {
                 frame_tx = Some(ftx);
                 config_rx = Some(crx);
 
-                let shown = self.config.resolved_outputs().swap_remove(0);
                 let web_handle = crate::web::start(
                     self.config.http.port,
                     frx,
                     ctx,
                     self.running.clone(),
-                    shown.effect.name,
-                    shown.effect.params.brightness.unwrap_or(1.0),
-                    self.config.dsp.smoothing,
-                    self.config.dsp.beat_sensitivity,
+                    crate::web::UiState::new(&self.config),
                 )
                 .map_err(|e| EngineError::Thread(e.to_string()))?;
 
@@ -203,6 +205,23 @@ impl Drop for Engine {
     }
 }
 
+/// Create an effect and apply the configured parameters
+fn create_effect(
+    registry: &EffectRegistry,
+    name: &str,
+    params: &EffectParams,
+    layout: &Layout,
+) -> Result<Box<dyn Effect>, EffectError> {
+    let mut effect = registry.create(name, layout)?;
+    if let Some(brightness) = params.brightness {
+        let _ = effect.set_param("brightness", brightness);
+    }
+    if let Some(speed) = params.speed {
+        let _ = effect.set_param("speed", speed);
+    }
+    Ok(effect)
+}
+
 /// LED device with its own effect, fed from the shared audio analysis
 struct OutputChannel {
     config: ResolvedOutput,
@@ -218,13 +237,12 @@ impl OutputChannel {
     fn new(config: ResolvedOutput, registry: &EffectRegistry) -> Result<Self, EngineError> {
         let layout = config.leds.layout();
 
-        let mut effect = registry.create(&config.effect.name, &layout)?;
-        if let Some(brightness) = config.effect.params.brightness {
-            let _ = effect.set_param("brightness", brightness);
-        }
-        if let Some(speed) = config.effect.params.speed {
-            let _ = effect.set_param("speed", speed);
-        }
+        let effect = create_effect(
+            registry,
+            &config.effect.name,
+            &config.effect.params,
+            &layout,
+        )?;
 
         let mut channel = Self {
             layout,
@@ -252,9 +270,15 @@ impl OutputChannel {
         Ok(())
     }
 
+    /// Switch to another effect, keeping the configured parameters
     fn set_effect(&mut self, registry: &EffectRegistry, name: &str) -> Result<(), EffectError> {
-        self.effect = registry.create(name, &self.layout)?;
+        self.effect = create_effect(registry, name, &self.config.effect.params, &self.layout)?;
         Ok(())
+    }
+
+    fn set_brightness(&mut self, brightness: f32) {
+        self.config.effect.params.brightness = Some(brightness);
+        let _ = self.effect.set_param("brightness", brightness);
     }
 
     fn render(&mut self, ctx: &FrameContext) {
@@ -348,14 +372,20 @@ fn run_processing_loop(
         if let Some(ref rx) = config_rx {
             while let Ok(msg) = rx.try_recv() {
                 match msg {
-                    ConfigUpdateMsg::SetEffect(name) => {
-                        match channels[0].set_effect(&registry, &name) {
-                            Ok(()) => log::info!("Effect changed to: {}", name),
-                            Err(e) => log::warn!("Failed to set effect '{}': {}", name, e),
+                    ConfigUpdateMsg::SetEffect(index, name) => {
+                        if let Some(channel) = channels.get_mut(index) {
+                            match channel.set_effect(&registry, &name) {
+                                Ok(()) => {
+                                    log::info!("{}: effect {}", channel.config.target, name)
+                                }
+                                Err(e) => log::warn!("Failed to set effect '{}': {}", name, e),
+                            }
                         }
                     }
-                    ConfigUpdateMsg::SetBrightness(v) => {
-                        let _ = channels[0].effect.set_param("brightness", v);
+                    ConfigUpdateMsg::SetBrightness(index, v) => {
+                        if let Some(channel) = channels.get_mut(index) {
+                            channel.set_brightness(v);
+                        }
                     }
                     ConfigUpdateMsg::SetSmoothing(v) => {
                         dsp.set_smoothing(v);
@@ -402,7 +432,7 @@ fn run_processing_loop(
                 // Process through DSP pipeline
                 let dsp_result = dsp.process(&audio_buffer);
 
-                // Render and send each output
+                // Render all outputs
                 let dt = last_frame_time.elapsed().as_secs_f32();
                 last_frame_time = std::time::Instant::now();
                 let ctx = FrameContext {
@@ -411,24 +441,22 @@ fn run_processing_loop(
                     beat: dsp_result.beat,
                     dt,
                 };
-                for (i, channel) in channels.iter_mut().enumerate() {
-                    if !channel.is_connected() {
-                        continue;
-                    }
+                for channel in channels.iter_mut().filter(|c| c.is_connected()) {
                     channel.render(&ctx);
+                }
 
-                    // Show the first output in the web UI (~30fps: every other frame)
-                    if i == 0
-                        && let Some(ref tx) = frame_tx
-                        && frame_count.is_multiple_of(2)
-                    {
-                        let _ = tx.send((
-                            channel.leds.clone(),
-                            dsp_result.mel_bands.to_vec(),
-                            dsp_result.beat,
-                        ));
-                    }
+                // Show all outputs in the web UI (~30fps: every other frame)
+                if let Some(ref tx) = frame_tx
+                    && frame_count.is_multiple_of(2)
+                {
+                    let _ = tx.send(FrameData {
+                        outputs: channels.iter().map(|c| c.leds.clone()).collect(),
+                        mel_bands: dsp_result.mel_bands.to_vec(),
+                        beat: dsp_result.beat,
+                    });
+                }
 
+                for channel in channels.iter_mut().filter(|c| c.is_connected()) {
                     channel.send();
                 }
 

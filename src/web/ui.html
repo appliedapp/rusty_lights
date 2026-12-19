@@ -15,7 +15,12 @@ h1 { font-size: 1.4em; margin-bottom: 16px; color: #fff; }
 .section { margin-bottom: 20px; }
 .section h2 { font-size: 1em; margin-bottom: 8px; color: #999; text-transform: uppercase; letter-spacing: 1px; font-size: 0.75em; }
 
-#led-canvas { width: 100%; height: 50px; border-radius: 4px; background: #000; display: block; }
+.output { background: #1a1a1a; border-radius: 6px; padding: 12px; margin-bottom: 12px; }
+.output .name { color: #fff; margin-bottom: 8px; }
+.output .size { color: #888; font-size: 0.8em; margin-left: 8px; }
+.output canvas { width: 100%; height: 50px; border-radius: 4px; background: #000; display: block; margin-bottom: 12px; }
+.output canvas.matrix { height: auto; max-width: 960px; }
+.output .control { background: none; padding: 0; }
 
 .mel-container { display: flex; align-items: flex-end; height: 120px; gap: 2px; background: #000; border-radius: 4px; padding: 4px; }
 .mel-bar { flex: 1; background: #0af; min-width: 4px; border-radius: 2px 2px 0 0; transition: height 0.05s; }
@@ -35,8 +40,8 @@ h1 { font-size: 1.4em; margin-bottom: 16px; color: #fff; }
 <h1><span class="status disconnected" id="status-dot"></span> RustyLights</h1>
 
 <div class="section">
-<h2>LED Strip</h2>
-<canvas id="led-canvas" height="50"></canvas>
+<h2>Outputs</h2>
+<div id="outputs"></div>
 </div>
 
 <div class="section">
@@ -45,24 +50,8 @@ h1 { font-size: 1.4em; margin-bottom: 16px; color: #fff; }
 </div>
 
 <div class="section">
-<h2>Controls</h2>
+<h2>Audio</h2>
 <div class="controls">
-  <div class="control">
-    <label>Effect</label>
-    <select id="ctrl-effect">
-      <option>energy</option>
-      <option>spectrum</option>
-      <option>scroll</option>
-      <option>reactive</option>
-      <option>pulse</option>
-      <option>vumeter</option>
-      <option>chromafreq</option>
-    </select>
-  </div>
-  <div class="control">
-    <label>Brightness <span class="val" id="val-brightness">1.0</span></label>
-    <input type="range" id="ctrl-brightness" min="0" max="1" step="0.05" value="1.0">
-  </div>
   <div class="control">
     <label>Smoothing <span class="val" id="val-smoothing">0.7</span></label>
     <input type="range" id="ctrl-smoothing" min="0" max="0.95" step="0.05" value="0.7">
@@ -75,26 +64,82 @@ h1 { font-size: 1.4em; margin-bottom: 16px; color: #fff; }
 </div>
 
 <script>
-const canvas = document.getElementById('led-canvas');
-const ctx = canvas.getContext('2d');
+const outputsContainer = document.getElementById('outputs');
 const melContainer = document.getElementById('mel-container');
 const beatDot = document.getElementById('beat-dot');
 const statusDot = document.getElementById('status-dot');
 
-const ctrlEffect = document.getElementById('ctrl-effect');
-const ctrlBrightness = document.getElementById('ctrl-brightness');
 const ctrlSmoothing = document.getElementById('ctrl-smoothing');
 const ctrlBeat = document.getElementById('ctrl-beat');
 
 let ws = null;
 let melBars = [];
+let outputs = [];
 
-function resizeCanvas() {
-  canvas.width = canvas.clientWidth;
-  canvas.height = canvas.clientHeight;
+function element(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
 }
-resizeCanvas();
-window.addEventListener('resize', resizeCanvas);
+
+function control(text, input) {
+  const box = element('div', 'control');
+  const label = element('label', '', text + ' ');
+  const value = element('span', 'val');
+  label.append(value);
+  box.append(label, input);
+  return { box, value };
+}
+
+// One card per output: preview, effect and brightness
+function createOutput(state, index, effects) {
+  const { width, height, serpentine } = state;
+  const card = element('div', 'output');
+  const name = element('div', 'name', state.target);
+  name.append(element('span', 'size', height > 1 ? width + ' x ' + height : width + ' LEDs'));
+
+  // One canvas pixel block per LED, scaled by the browser
+  const canvas = element('canvas', height > 1 ? 'matrix' : '');
+  const cell = height > 1 ? 16 : 1;
+  canvas.width = width * cell;
+  canvas.height = height * cell;
+  canvas.style.imageRendering = 'pixelated';
+
+  const select = element('select');
+  for (const effect of effects) select.append(element('option', '', effect));
+  select.value = state.effect;
+  select.addEventListener('change', () => send({ output: index, effect: select.value }));
+
+  const slider = element('input');
+  Object.assign(slider, { type: 'range', min: 0, max: 1, step: 0.05, value: state.brightness });
+  const brightness = control('Brightness', slider);
+  brightness.value.textContent = state.brightness.toFixed(2);
+  slider.addEventListener('input', () => {
+    const v = parseFloat(slider.value);
+    brightness.value.textContent = v.toFixed(2);
+    send({ output: index, brightness: v });
+  });
+
+  const controls = element('div', 'controls');
+  controls.append(control('Effect', select).box, brightness.box);
+  card.append(name, canvas, controls);
+  outputsContainer.append(card);
+  return { width, height, serpentine, cell, canvas, ctx: canvas.getContext('2d') };
+}
+
+function drawOutput(output, data, start, count) {
+  const { width, height, serpentine, cell, canvas, ctx } = output;
+  const gap = height > 1 ? 2 : 0;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  for (let i = 0; i < count; i++) {
+    const y = Math.floor(i / width);
+    const x = serpentine && y % 2 === 1 ? width - 1 - i % width : i % width;
+    const off = start + i * 3;
+    ctx.fillStyle = 'rgb(' + data[off] + ',' + data[off + 1] + ',' + data[off + 2] + ')';
+    ctx.fillRect(x * cell, y * cell, cell - gap, cell - gap);
+  }
+}
 
 function connect() {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -124,10 +169,9 @@ function connect() {
 }
 
 function handleState(state) {
-  if (state.effect) ctrlEffect.value = state.effect;
-  if (state.brightness !== undefined) {
-    ctrlBrightness.value = state.brightness;
-    document.getElementById('val-brightness').textContent = state.brightness.toFixed(2);
+  if (state.outputs) {
+    outputsContainer.replaceChildren();
+    outputs = state.outputs.map((output, i) => createOutput(output, i, state.effects));
   }
   if (state.smoothing !== undefined) {
     ctrlSmoothing.value = state.smoothing;
@@ -168,20 +212,13 @@ function handleFrame(data) {
   // Beat indicator
   beatDot.className = beat ? 'beat-dot active' : 'beat-dot';
 
-  // LED strip
-  const rgbStart = 2 + melCount;
-  const numLeds = (data.length - rgbStart) / 3;
-  if (numLeds <= 0) return;
-
-  const w = canvas.width;
-  const h = canvas.height;
-  const ledW = w / numLeds;
-
-  ctx.clearRect(0, 0, w, h);
-  for (let i = 0; i < numLeds; i++) {
-    const off = rgbStart + i * 3;
-    ctx.fillStyle = 'rgb(' + data[off] + ',' + data[off+1] + ',' + data[off+2] + ')';
-    ctx.fillRect(i * ledW, 0, Math.ceil(ledW), h);
+  // LEDs of every output: count (16 bit), RGB data
+  let pos = 2 + melCount;
+  for (const output of outputs) {
+    if (pos + 2 > data.length) return;
+    const count = data[pos] * 256 + data[pos + 1];
+    drawOutput(output, data, pos + 2, count);
+    pos += 2 + count * 3;
   }
 }
 
@@ -191,12 +228,6 @@ function send(obj) {
   }
 }
 
-ctrlEffect.addEventListener('change', () => send({ effect: ctrlEffect.value }));
-ctrlBrightness.addEventListener('input', () => {
-  const v = parseFloat(ctrlBrightness.value);
-  document.getElementById('val-brightness').textContent = v.toFixed(2);
-  send({ brightness: v });
-});
 ctrlSmoothing.addEventListener('input', () => {
   const v = parseFloat(ctrlSmoothing.value);
   document.getElementById('val-smoothing').textContent = v.toFixed(2);
