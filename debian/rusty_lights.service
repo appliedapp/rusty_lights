@@ -1,7 +1,8 @@
 [Unit]
 Description=RustyLights audio-reactive LED visualizer
 After=sound.target mpd.service mpd.socket
-Requires=mpd.service
+# MPD is only one of several audio sources and does not have to be installed
+Wants=mpd.service
 StartLimitIntervalSec=60
 StartLimitBurst=3
 
