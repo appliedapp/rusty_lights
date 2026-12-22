@@ -12,44 +12,16 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
-  build-native:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.94.0
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
-
-      - name: Build release binary
-        run: cargo build --release --no-default-features --features alsa,http
-
-      - name: Build .deb package
-        run: |
-          cargo install cargo-deb --locked
-          cargo deb --no-build --no-default-features
-
-      - name: Rename binary
-        run: cp target/release/rusty_lights rusty_lights-x86_64-linux
-
-      - name: Upload binary
-        uses: actions/upload-artifact@v4
-        with:
-          name: rusty_lights-x86_64-linux
-          path: rusty_lights-x86_64-linux
-
-      - name: Upload .deb
-        uses: actions/upload-artifact@v4
-        with:
-          name: deb-amd64
-          path: target/debian/*.deb
-
   build-cross:
     strategy:
       fail-fast: false
       matrix:
         include:
+          # Also built with cross: a binary built on the runner itself needs a
+          # glibc as new as that of the latest Ubuntu
+          - target: x86_64-unknown-linux-gnu
+            name: rusty_lights-x86_64-linux
+            deb_arch: amd64
           - target: aarch64-unknown-linux-gnu
             name: rusty_lights-aarch64-linux
             deb_arch: arm64
@@ -89,7 +61,7 @@ jobs:
           path: target/${{ matrix.target }}/debian/*.deb
 
   release:
-    needs: [build-native, build-cross]
+    needs: [build-cross]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
