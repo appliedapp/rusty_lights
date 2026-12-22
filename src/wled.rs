@@ -2,8 +2,11 @@
 // Copyright (c) 2026 appliedappliance GmbH
 //! WLED device auto-configuration
 //!
-//! Discovers WLED controllers via mDNS and fetches LED configuration from
-//! the JSON API. Only fills in values not explicitly set in the local config.
+//! Discovers WLED controllers via mDNS and fetches the LED count from the JSON
+//! API. Only fills in values not explicitly set in the local config.
+//!
+//! The color order of the LEDs is deliberately not used: WLED applies it itself
+//! and expects RGB, so reordering here would swap colors.
 
 use crate::config::LedConfig;
 use serde::Deserialize;
@@ -20,28 +23,6 @@ struct WledInfo {
 #[derive(Debug, Deserialize)]
 struct WledInfoLeds {
     count: usize,
-}
-
-#[derive(Debug, Deserialize)]
-struct WledCfg {
-    hw: WledHw,
-}
-
-#[derive(Debug, Deserialize)]
-struct WledHw {
-    led: WledHwLed,
-}
-
-#[derive(Debug, Deserialize)]
-struct WledHwLed {
-    #[serde(default)]
-    ins: Vec<WledLedInstance>,
-}
-
-#[derive(Debug, Deserialize)]
-struct WledLedInstance {
-    #[serde(default)]
-    order: u8,
 }
 
 /// Discover a WLED device via mDNS and return its IP address.
@@ -124,20 +105,6 @@ pub fn apply_wled_config(target: &str, led_config: &mut LedConfig) -> bool {
         }
     }
 
-    if led_config.rgb_order.is_none() {
-        match fetch_json::<WledCfg>(&format!("http://{target}/json/cfg")) {
-            Ok(cfg) => {
-                if let Some(instance) = cfg.hw.led.ins.first() {
-                    let order = color_order_from_wled(instance.order);
-                    log::info!("Auto-detected RGB order from WLED: {order}");
-                    led_config.rgb_order = Some(order.to_string());
-                    changed = true;
-                }
-            }
-            Err(e) => log::warn!("Could not fetch WLED config from {target}: {e}"),
-        }
-    }
-
     changed
 }
 
@@ -150,14 +117,36 @@ fn fetch_json<T: serde::de::DeserializeOwned>(url: &str) -> Result<T, Box<dyn st
     Ok(result)
 }
 
-fn color_order_from_wled(order: u8) -> &'static str {
-    match order & 0x0F {
-        0 => "GRB",
-        1 => "RGB",
-        2 => "BRG",
-        3 => "RBG",
-        4 => "BGR",
-        5 => "GBR",
-        _ => "GRB",
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    /// WLED with 42 GRB LEDs that answers one request
+    fn fake_wled() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0u8; 1024]);
+            let body = r#"{"leds":{"count":42},"hw":{"led":{"ins":[{"order":0}]}}}"#;
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+        });
+        address
+    }
+
+    #[test]
+    fn detects_the_led_count_but_not_the_color_order() {
+        let mut leds = LedConfig::default();
+        assert!(apply_wled_config(&fake_wled(), &mut leds));
+        assert_eq!(leds.count, Some(42));
+        assert_eq!(leds.rgb_order, None);
+        assert_eq!(leds.order(), "RGB");
     }
 }

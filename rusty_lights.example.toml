@@ -34,7 +34,8 @@ silence_threshold = 0.001   # RMS level (linear) below which audio counts as sil
 
 [output.leds]
 count = 300
-rgb_order = "GRB"           # RGB | GRB | BGR (depends on LED strip)
+# rgb_order = "GRB"         # Only for controllers that pass the data unchanged to the LEDs.
+#                           # WLED and most others expect RGB (default) and reorder it themselves
 
 [http]
 enabled = false               # Web UI. It has no login, so only enable it in a trusted network
@@ -48,11 +49,11 @@ port = 8080                    # Web UI port
 # target = "192.168.1.100"
 # protocol = "ddp"
 # effect = "chromafreq"
-# leds = { count = 240, rgb_order = "RGB" }
+# leds = { count = 240 }
 #
 # [[outputs]]
 # target = "192.168.1.101"
 # protocol = "ddp"
 # effect = "spectrogram"
 # params = { speed = 1.0, brightness = 0.8 }
-# leds = { layout = "matrix", width = 32, height = 8, serpentine = false, rgb_order = "RGB" }
+# leds = { layout = "matrix", width = 32, height = 8, serpentine = false }

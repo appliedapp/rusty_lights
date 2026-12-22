@@ -98,7 +98,8 @@ silence_threshold = 0.001       # RMS level below which audio counts as silence 
 
 [output.leds]
 count = 240                     # Optional with WLED — auto-detected from /json/info if omitted
-rgb_order = "GRB"               # Optional with WLED — auto-detected from /json/cfg if omitted
+# rgb_order = "GRB"             # Only for controllers that pass the data unchanged to the LEDs.
+#                               # WLED and most others expect RGB (default) and reorder it themselves
 layout = "strip"                # strip (default) | matrix | ring
 # For layout = "matrix" the LED count is derived from width * height (count is ignored):
 # layout = "matrix"
@@ -125,13 +126,13 @@ fps = 60
 [[outputs]]                     # LED strip
 target = "192.168.1.100"
 effect = "chromafreq"
-leds = { count = 240, rgb_order = "RGB" }
+leds = { count = 240 }
 
 [[outputs]]                     # 32x8 matrix
 target = "192.168.1.101"
 effect = "spectrogram"
 params = { brightness = 0.8 }
-leds = { layout = "matrix", width = 32, height = 8, serpentine = false, rgb_order = "RGB" }
+leds = { layout = "matrix", width = 32, height = 8, serpentine = false }
 ```
 
 - With `[[outputs]]`, the sections `[output]` and `[effect]` only provide defaults for `protocol`, `universe`, `effect`, `params` and `rgb_order`. The `target` in `[output]` is not used.
@@ -357,7 +358,7 @@ Audio callback → RingBuffer(SPSC, 8192 samples)
 
 - **LED layouts** — ~~Support for matrix and ring arrangements with coordinate mapping (serpentine wiring)~~ via `layout = "matrix" | "ring"`. Remaining: custom/polar coordinate mappings.
 - **Ring topology** — ~~Explicit `layout = "ring"` config~~. Remaining: ring-aware effects that exploit the continuous topology (radial beats, mirrored from a "top" position).
-- **WLED auto-discovery** — ~~Find WLED controller via mDNS~~, ~~auto-configure LED count~~ and ~~RGB order~~ from the WLED JSON API. ~~Zero-config setup with `target = "auto"`~~. Remaining: layout (strip/matrix) detection, multi-device discovery.
+- **WLED auto-discovery** — ~~Find WLED controller via mDNS~~, ~~auto-configure LED count~~ from the WLED JSON API. ~~Zero-config setup with `target = "auto"`~~. Remaining: layout (strip/matrix) detection, multi-device discovery.
 - **Spectrogram effect** — ~~Scrolling frequency-time display using full FFT resolution~~ (`spectrogram`)
 - **Multi-band onset effect** — Independent beat detection per frequency region (kick, snare, hi-hat) using per-band spectral flux. Qualitative leap beyond single global beat triggers.
 - **Performance optimizations** — ~~Bulk-copy ring buffer~~, ~~eliminate per-frame allocations in DDP sender~~, ~~remove redundant RGB↔DMX conversion in processing loop~~. Remaining: the web UI frame path still clones the LED and mel buffers per transmitted frame (`http` feature only, every second frame).

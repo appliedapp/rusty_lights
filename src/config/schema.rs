@@ -256,7 +256,10 @@ pub struct LedConfig {
     /// Ignored for `layout = "matrix"`, where the count is derived from
     /// `width * height`.
     pub count: Option<usize>,
-    /// RGB byte order: "RGB", "GRB", "BGR", etc. (auto-detected from WLED when absent)
+    /// Order in which the colors are sent: "RGB" (default), "GRB", "BGR", etc.
+    ///
+    /// Only needed for controllers that pass the data unchanged to the LEDs.
+    /// WLED and most others expect RGB and apply the order of the LEDs themselves.
     pub rgb_order: Option<String>,
     /// LED arrangement: "strip" (default), "matrix", or "ring".
     pub layout: Option<String>,
@@ -277,9 +280,9 @@ impl LedConfig {
         self.layout().led_count()
     }
 
-    /// Resolved RGB order, falling back to "GRB" if not configured.
+    /// Resolved color order, "RGB" if not configured.
     pub fn order(&self) -> &str {
-        self.rgb_order.as_deref().unwrap_or("GRB")
+        self.rgb_order.as_deref().unwrap_or("RGB")
     }
 
     /// Resolve the physical LED [`Layout`] from the configured fields.
@@ -422,6 +425,14 @@ mod tests {
         assert_eq!(second.effect.params.brightness, Some(0.5));
         assert_eq!(second.leds.led_count(), 256);
         assert_eq!(second.leds.order(), "BGR");
+    }
+
+    #[test]
+    fn colors_are_sent_as_rgb_by_default() {
+        // WLED expects RGB and applies the order of the LEDs itself
+        let config = Config::parse("[[outputs]]\ntarget = \"10.0.0.2\"").unwrap();
+        assert_eq!(config.resolved_outputs()[0].leds.order(), "RGB");
+        assert_eq!(Config::default().resolved_outputs()[0].leds.order(), "RGB");
     }
 
     #[test]
