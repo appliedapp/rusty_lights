@@ -73,6 +73,24 @@ assets = [
 maintainer-scripts = "debian/"
 systemd-units = { unit-name = "rusty_lights", enable = false, start = false }
 
+[package.metadata.generate-rpm]
+# Same layout as the Debian package. Dependencies are set explicitly, because
+# detection does not work for cross builds.
+auto-req = "no"
+assets = [
+    { source = "target/release/rusty_lights", dest = "/usr/local/bin/rusty_lights", mode = "755" },
+    { source = "rusty_lights.example.toml", dest = "/etc/rusty_lights.conf", mode = "644", config = "noreplace" },
+    { source = "debian/rusty_lights.service", dest = "/usr/lib/systemd/system/rusty_lights.service", mode = "644" },
+    { source = "LICENSE", dest = "/usr/share/licenses/rusty_lights/LICENSE", mode = "644" },
+]
+post_install_script = "systemctl daemon-reload >/dev/null 2>&1 || :"
+pre_uninstall_script = "[ $1 -gt 0 ] || systemctl disable --now rusty_lights >/dev/null 2>&1 || :"
+post_uninstall_script = "systemctl daemon-reload >/dev/null 2>&1 || :; [ $1 -eq 0 ] || systemctl try-restart rusty_lights >/dev/null 2>&1 || :"
+
+[package.metadata.generate-rpm.requires]
+glibc = ">= 2.34"
+alsa-lib = "*"
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

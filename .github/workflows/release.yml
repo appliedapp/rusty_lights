@@ -22,9 +22,11 @@ jobs:
           - target: x86_64-unknown-linux-gnu
             name: rusty_lights-x86_64-linux
             deb_arch: amd64
+            rpm_arch: x86_64
           - target: aarch64-unknown-linux-gnu
             name: rusty_lights-aarch64-linux
             deb_arch: arm64
+            rpm_arch: aarch64
           - target: armv7-unknown-linux-gnueabihf
             name: rusty_lights-armv7-linux
             deb_arch: armhf
@@ -45,6 +47,13 @@ jobs:
       - name: Build .deb package
         run: cargo deb --no-build --no-default-features --target ${{ matrix.target }}
 
+      # Fedora and RHEL do not support 32-bit ARM
+      - name: Build .rpm package
+        if: matrix.rpm_arch
+        run: |
+          cargo install cargo-generate-rpm --locked
+          cargo generate-rpm --target ${{ matrix.target }}
+
       - name: Rename binary
         run: cp target/${{ matrix.target }}/release/rusty_lights ${{ matrix.name }}
 
@@ -59,6 +68,13 @@ jobs:
         with:
           name: deb-${{ matrix.deb_arch }}
           path: target/${{ matrix.target }}/debian/*.deb
+
+      - name: Upload .rpm
+        if: matrix.rpm_arch
+        uses: actions/upload-artifact@v4
+        with:
+          name: rpm-${{ matrix.rpm_arch }}
+          path: target/${{ matrix.target }}/generate-rpm/*.rpm
 
   release:
     needs: [build-cross]

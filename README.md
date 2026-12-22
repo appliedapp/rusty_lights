@@ -210,6 +210,8 @@ sudo systemctl enable --now rusty_lights
 
 Pre-built `.deb` packages for amd64, arm64, and armhf are available on the [Releases](https://github.com/appliedapp/rusty_lights/releases) page. They support the ALSA and FIFO backends; for PipeWire, build from source.
 
+For Fedora, RHEL 9 and compatible distributions, the page has `.rpm` packages for x86_64 and aarch64. Download the one for your system and install it with `sudo dnf install ./rusty_lights-*.rpm`.
+
 ### Manual install
 
 Install the binary and config on your Pi, then create a service unit:
