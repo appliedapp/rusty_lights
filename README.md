@@ -375,6 +375,7 @@ Audio callback → RingBuffer(SPSC, 8192 samples)
   - *Plasma Morph* — Classic plasma with all parameters modulated by audio analysis
   - *Matrix Rain* — Beat-triggered drops, tempo controls speed, frequency controls color
   - *Game of Life + Audio* — Cellular automata seeded by beats, frequency alters evolution rules
+- **Windows and macOS** — Capture the system audio directly, without a virtual audio driver, using one [cpal](https://github.com/RustAudio/cpal) backend for both: WASAPI loopback on Windows, Core Audio on macOS 14.6 or later. The code already compiles for macOS; on Windows, only the FIFO backend has to be left out. macOS also needs an app bundle, so that it can ask for permission to record system audio.
 - **Scenes/presets** — Save and recall effect + parameter combinations
 - **Multi-device output** — ~~Drive multiple LED controllers simultaneously, each with its own layout and effect~~ via `[[outputs]]`. Remaining: **chain** (devices form one continuous strip), **segments** (manual LED-range-to-device mapping), and using all devices found by `target = "auto"`.
 
