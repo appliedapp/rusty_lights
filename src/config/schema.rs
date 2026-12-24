@@ -73,7 +73,8 @@ pub struct AudioConfig {
     pub backend: String,
     /// Device name or "auto" for automatic selection
     pub device: String,
-    /// Sample rate in Hz
+    /// Preferred sample rate in Hz. The actual rate of the device is detected,
+    /// except for "fifo", where this has to match the player.
     pub sample_rate: u32,
     /// Audio chunk size in samples
     pub chunk_size: usize,

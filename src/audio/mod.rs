@@ -4,6 +4,7 @@
 //!
 //! Provides audio capture from PipeWire (preferred) or ALSA (fallback).
 
+mod input;
 mod ringbuffer;
 
 #[cfg(feature = "pipewire")]

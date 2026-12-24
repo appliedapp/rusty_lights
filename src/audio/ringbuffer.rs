@@ -2,7 +2,7 @@
 // Copyright (c) 2026 appliedappliance GmbH
 //! Lock-free SPSC ring buffer for audio samples
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 /// Cache-line aligned SPSC (Single Producer Single Consumer) ring buffer
 ///
@@ -11,6 +11,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 pub struct RingBuffer<T> {
     buffer: Box<[T]>,
     capacity: usize,
+    /// Sample rate of the data in Hz, 0 = not known yet
+    sample_rate: AtomicU32,
     // Write position on its own cache line to avoid false sharing
     write_pos: CacheAligned<AtomicUsize>,
     // Read position on its own cache line
@@ -40,9 +42,21 @@ impl<T: Default + Clone> RingBuffer<T> {
         Self {
             buffer,
             capacity,
+            sample_rate: AtomicU32::new(0),
             write_pos: CacheAligned::new(AtomicUsize::new(0)),
             read_pos: CacheAligned::new(AtomicUsize::new(0)),
         }
+    }
+
+    /// Returns the sample rate of the data in Hz, 0 if it is not known yet
+    #[inline]
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate.load(Ordering::Relaxed)
+    }
+
+    /// Set the sample rate of the data in Hz
+    pub fn set_sample_rate(&self, sample_rate: u32) {
+        self.sample_rate.store(sample_rate, Ordering::Relaxed);
     }
 
     /// Returns the capacity of the buffer

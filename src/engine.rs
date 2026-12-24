@@ -430,6 +430,11 @@ fn run_processing_loop(
             // black and lets effects fade out naturally until the idle timeout.
             if !idle {
                 // Process through DSP pipeline
+                let sample_rate = ring_buffer.sample_rate();
+                if sample_rate != 0 && sample_rate != dsp.sample_rate() {
+                    log::info!("Analyzing audio at {}Hz", sample_rate);
+                    dsp.set_sample_rate(sample_rate)?;
+                }
                 let dsp_result = dsp.process(&audio_buffer);
 
                 // Render all outputs

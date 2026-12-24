@@ -2,6 +2,7 @@
 // Copyright (c) 2026 appliedappliance GmbH
 //! PipeWire audio capture backend
 
+use super::input::AudioInput;
 use super::{AudioBackend, AudioError, RingBuffer};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -196,12 +197,12 @@ pub struct AudioDevice {
 
 struct CaptureData {
     format: AudioInfoRaw,
-    ring_buffer: Arc<RingBuffer<f32>>,
+    input: AudioInput,
     running: Arc<AtomicBool>,
 }
 
 fn run_capture_loop(
-    _sample_rate: u32,
+    sample_rate: u32,
     _channels: u32,
     ring_buffer: Arc<RingBuffer<f32>>,
     running: Arc<AtomicBool>,
@@ -245,7 +246,7 @@ fn run_capture_loop(
 
     let data = CaptureData {
         format: AudioInfoRaw::default(),
-        ring_buffer,
+        input: AudioInput::new(ring_buffer, sample_rate),
         running: running.clone(),
     };
 
@@ -268,6 +269,7 @@ fn run_capture_loop(
             }
 
             if user_data.format.parse(param).is_ok() {
+                user_data.input.set_sample_rate(user_data.format.rate());
                 log::info!(
                     "PipeWire format: rate={} channels={}",
                     user_data.format.rate(),
@@ -309,7 +311,7 @@ fn run_capture_loop(
                         }
                     }
                     mono /= n_channels as f32;
-                    user_data.ring_buffer.push(mono);
+                    user_data.input.push(mono);
                 }
             }
         })

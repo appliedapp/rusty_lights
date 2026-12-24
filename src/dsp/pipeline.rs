@@ -28,6 +28,9 @@ pub struct DspPipeline {
     fft_size: usize,
     /// Number of Mel bands
     num_bands: usize,
+    sample_rate: u32,
+    freq_min: f32,
+    freq_max: f32,
 }
 
 /// DSP pipeline configuration
@@ -108,6 +111,9 @@ impl DspPipeline {
             agc_buffer: vec![0.0; config.mel_bands].into_boxed_slice(),
             fft_size: config.fft_size,
             num_bands: config.mel_bands,
+            sample_rate: config.sample_rate,
+            freq_min: config.freq_min,
+            freq_max: config.freq_max,
         })
     }
 
@@ -171,6 +177,24 @@ impl DspPipeline {
     #[inline]
     pub fn num_bands(&self) -> usize {
         self.num_bands
+    }
+
+    /// Get the sample rate the frequencies are computed for
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    /// Adapt to another sample rate. Levels and beat detection continue.
+    pub fn set_sample_rate(&mut self, sample_rate: u32) -> Result<(), DspError> {
+        self.mel_bank = MelBank::new(
+            self.num_bands,
+            self.fft_size,
+            sample_rate,
+            self.freq_min,
+            self.freq_max,
+        )?;
+        self.sample_rate = sample_rate;
+        Ok(())
     }
 
     /// Set smoothing factor (adjusts release time)
@@ -269,5 +293,23 @@ mod tests {
 
         // Output should be zeroed
         // (Internal state is reset, next process will start fresh)
+    }
+
+    #[test]
+    fn tone_stays_in_its_band_after_a_rate_change() {
+        let mut pipeline = DspPipeline::new(&DspConfig::default()).unwrap();
+        let loudest_band = |pipeline: &mut DspPipeline, rate: u32| {
+            let samples: Vec<f32> = (0..512)
+                .map(|i| (2.0 * std::f32::consts::PI * 5000.0 * i as f32 / rate as f32).sin())
+                .collect();
+            pipeline.reset();
+            let bands = pipeline.process(&samples).mel_bands;
+            (0..bands.len()).max_by(|&a, &b| bands[a].total_cmp(&bands[b]))
+        };
+
+        let expected = loudest_band(&mut pipeline, 48000);
+        assert_ne!(loudest_band(&mut pipeline, 32000), expected);
+        pipeline.set_sample_rate(32000).unwrap();
+        assert_eq!(loudest_band(&mut pipeline, 32000), expected);
     }
 }

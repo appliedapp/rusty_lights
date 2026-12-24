@@ -2,6 +2,7 @@
 // Copyright (c) 2026 appliedappliance GmbH
 //! FIFO audio backend for MPD and other players that output raw PCM to a named pipe
 
+use super::input::AudioInput;
 use super::{AudioBackend, AudioError, RingBuffer};
 use std::fs::{self, File, OpenOptions};
 use std::io::Read;
@@ -61,14 +62,14 @@ impl AudioBackend for FifoCapture {
         self.running.store(true, Ordering::SeqCst);
 
         let channels = self.channels;
-        let ring_buffer = self.ring_buffer.clone();
+        let input = AudioInput::new(self.ring_buffer.clone(), self.sample_rate);
         let running = self.running.clone();
         let fifo_path = self.fifo_path.clone();
 
         let handle = thread::Builder::new()
             .name("fifo-audio".to_string())
             .spawn(move || {
-                if let Err(e) = run_capture_loop(channels, ring_buffer, running, &fifo_path) {
+                if let Err(e) = run_capture_loop(channels, input, running, &fifo_path) {
                     log::error!("FIFO capture error: {}", e);
                 }
             })
@@ -131,7 +132,7 @@ fn fifo_was_replaced(file: &File, path: &str) -> bool {
 /// Read raw S16LE PCM from a named pipe and push mono f32 samples to the ring buffer
 fn run_capture_loop(
     channels: u32,
-    ring_buffer: Arc<RingBuffer<f32>>,
+    mut input: AudioInput,
     running: Arc<AtomicBool>,
     fifo_path: &str,
 ) -> Result<(), AudioError> {
@@ -195,7 +196,7 @@ fn run_capture_loop(
                             mono += sample as f32 / 32768.0;
                         }
                         mono /= channels as f32;
-                        ring_buffer.push(mono);
+                        input.push(mono);
                     }
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -314,12 +315,12 @@ mod tests {
     fn test_no_busy_loop_without_writer() {
         let fifo = TempFifo::new("idle");
         let path = fifo.path().to_string();
-        let ring_buffer = Arc::new(RingBuffer::new(1024));
+        let input = AudioInput::new(Arc::new(RingBuffer::new(1024)), 48000);
         let running = Arc::new(AtomicBool::new(true));
         let thread_running = running.clone();
 
         let handle = thread::spawn(move || {
-            run_capture_loop(2, ring_buffer, thread_running, &path).unwrap();
+            run_capture_loop(2, input, thread_running, &path).unwrap();
             thread_cpu_time()
         });
 

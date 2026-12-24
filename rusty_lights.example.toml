@@ -4,7 +4,7 @@
 [audio]
 backend = "auto"            # auto (PipeWire if included in the build, otherwise ALSA) | pipewire | alsa | fifo
 device = "auto"             # "auto" or specific device name
-sample_rate = 48000
+sample_rate = 48000         # Preferred rate, the actual one is detected. Must match for fifo
 chunk_size = 512
 # fifo_path = "/tmp/mpd.fifo"  # Path to named pipe (used when backend = "fifo")
 

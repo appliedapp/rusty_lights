@@ -2,6 +2,7 @@
 // Copyright (c) 2026 appliedappliance GmbH
 //! ALSA audio capture backend (fallback for systems without PipeWire)
 
+use super::input::AudioInput;
 use super::{AudioBackend, AudioError, RingBuffer};
 use std::ffi::CString;
 use std::sync::Arc;
@@ -169,16 +170,20 @@ pub struct AlsaDevice {
 }
 
 const MAX_INIT_RETRIES: u32 = 12;
+/// Pause before a failed device is opened again
+const REOPEN_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
 const RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Open and configure the ALSA PCM device, retrying if the device is not yet ready
+///
+/// Returns the device and its actual sample rate.
 fn open_pcm(
     device: &str,
     sample_rate: u32,
     channels: u32,
     period_size: u32,
     running: &AtomicBool,
-) -> Result<PCM, AudioError> {
+) -> Result<(PCM, u32), AudioError> {
     for attempt in 1..=MAX_INIT_RETRIES {
         if !running.load(Ordering::Relaxed) {
             return Err(AudioError::InitError(
@@ -187,7 +192,7 @@ fn open_pcm(
         }
 
         match try_open_pcm(device, sample_rate, channels, period_size) {
-            Ok(pcm) => return Ok(pcm),
+            Ok(result) => return Ok(result),
             Err(e) => {
                 if attempt == MAX_INIT_RETRIES {
                     return Err(e);
@@ -212,12 +217,12 @@ fn try_open_pcm(
     sample_rate: u32,
     channels: u32,
     period_size: u32,
-) -> Result<PCM, AudioError> {
+) -> Result<(PCM, u32), AudioError> {
     let pcm = PCM::new(device, Direction::Capture, false).map_err(|e| {
         AudioError::InitError(format!("Failed to open ALSA device '{}': {}", device, e))
     })?;
 
-    {
+    let actual_rate = {
         let hwp = HwParams::any(&pcm)
             .map_err(|e| AudioError::InitError(format!("Failed to get HW params: {}", e)))?;
 
@@ -230,45 +235,10 @@ fn try_open_pcm(
         hwp.set_channels(channels)
             .map_err(|e| AudioError::InitError(format!("Failed to set channels: {}", e)))?;
 
-        if let Err(e) = hwp.set_rate(sample_rate, ValueOr::Nearest) {
-            let min = hwp.get_rate_min().map_err(|e2| {
-                AudioError::InitError(format!(
-                    "Failed to set sample rate ({}) and cannot query min rate: {}",
-                    e, e2
-                ))
-            })?;
-            let max = hwp.get_rate_max().map_err(|e2| {
-                AudioError::InitError(format!(
-                    "Failed to set sample rate ({}) and cannot query max rate: {}",
-                    e, e2
-                ))
-            })?;
-            log::warn!(
-                "Cannot set {}Hz ({}), device supports {}–{}Hz. Using {}Hz.",
-                sample_rate,
-                e,
-                min,
-                max,
-                min
-            );
-            hwp.set_rate(min, ValueOr::Nearest).map_err(|e2| {
-                AudioError::InitError(format!(
-                    "Failed to set fallback sample rate {}Hz: {}",
-                    min, e2
-                ))
-            })?;
-        }
-
+        // A loopback device only offers the rate the player uses
         let actual_rate = hwp
-            .get_rate()
-            .map_err(|e| AudioError::InitError(format!("Failed to get actual rate: {}", e)))?;
-        if actual_rate != sample_rate {
-            log::warn!(
-                "ALSA negotiated sample rate {}Hz (requested {}Hz)",
-                actual_rate,
-                sample_rate
-            );
-        }
+            .set_rate_near(sample_rate, ValueOr::Nearest)
+            .map_err(|e| AudioError::InitError(format!("Failed to set sample rate: {}", e)))?;
 
         hwp.set_period_size(period_size as alsa::pcm::Frames, ValueOr::Nearest)
             .map_err(|e| AudioError::InitError(format!("Failed to set period size: {}", e)))?;
@@ -278,12 +248,13 @@ fn try_open_pcm(
 
         pcm.hw_params(&hwp)
             .map_err(|e| AudioError::InitError(format!("Failed to apply HW params: {}", e)))?;
-    }
+        actual_rate
+    };
 
     pcm.prepare()
         .map_err(|e| AudioError::InitError(format!("Failed to prepare PCM: {}", e)))?;
 
-    Ok(pcm)
+    Ok((pcm, actual_rate))
 }
 
 /// Run the ALSA capture loop
@@ -295,14 +266,36 @@ fn run_capture_loop(
     running: Arc<AtomicBool>,
     device: &str,
 ) -> Result<(), AudioError> {
-    let pcm = open_pcm(device, sample_rate, channels, period_size, &running)?;
-
     // Create buffer for reading samples
     let buffer_size = (period_size * channels) as usize;
     let mut buffer: Vec<i16> = vec![0; buffer_size];
+    let mut input = AudioInput::new(ring_buffer, sample_rate);
 
-    log::info!("ALSA capture ready, entering main loop");
+    // Open the device again after errors, e.g. when a player changed the format
+    // of a loopback device
+    while running.load(Ordering::Relaxed) {
+        let (pcm, actual_rate) = open_pcm(device, sample_rate, channels, period_size, &running)?;
+        input.set_sample_rate(actual_rate);
+        log::info!("ALSA capture ready at {}Hz", actual_rate);
 
+        if let Err(e) = capture(&pcm, channels, &mut buffer, &mut input, &running) {
+            log::warn!("{}, reopening device", e);
+            drop(pcm);
+            std::thread::sleep(REOPEN_INTERVAL);
+        }
+    }
+
+    Ok(())
+}
+
+/// Read samples until shutdown is requested or the device fails
+fn capture(
+    pcm: &PCM,
+    channels: u32,
+    buffer: &mut [i16],
+    input: &mut AudioInput,
+    running: &AtomicBool,
+) -> Result<(), AudioError> {
     // Main capture loop
     while running.load(Ordering::Relaxed) {
         // Read samples from ALSA
@@ -310,7 +303,7 @@ fn run_capture_loop(
             .io_i16()
             .map_err(|e| AudioError::StreamError(e.to_string()))?;
 
-        match io.readi(&mut buffer) {
+        match io.readi(buffer) {
             Ok(frames) => {
                 // Convert i16 to f32 and mix to mono
                 let samples_read = frames * channels as usize;
@@ -321,13 +314,13 @@ fn run_capture_loop(
                             let left = chunk[0] as f32 / 32768.0;
                             let right = chunk[1] as f32 / 32768.0;
                             let mono = (left + right) * 0.5;
-                            ring_buffer.push(mono);
+                            input.push(mono);
                         }
                     }
                 } else {
                     for &sample in &buffer[..samples_read] {
                         let normalized = sample as f32 / 32768.0;
-                        ring_buffer.push(normalized);
+                        input.push(normalized);
                     }
                 }
             }
@@ -336,11 +329,14 @@ fn run_capture_loop(
                 let errno = e.errno();
                 if errno == -32 {
                     log::warn!("ALSA buffer overrun, recovering...");
-                    pcm.prepare().ok();
+                    pcm.prepare()
+                        .map_err(|e| AudioError::StreamError(e.to_string()))?;
                     continue;
                 }
-                log::error!("ALSA read error: {} (errno: {})", e, errno);
-                break;
+                return Err(AudioError::StreamError(format!(
+                    "ALSA read error: {} (errno: {})",
+                    e, errno
+                )));
             }
         }
     }
